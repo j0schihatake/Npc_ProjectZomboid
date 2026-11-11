@@ -251,6 +251,8 @@ public final class ModDatabase {
         if (!Files.exists(backup)) return false;
         try {
             close();
+            Files.deleteIfExists(path.resolveSibling(path.getFileName() + "-wal"));
+            Files.deleteIfExists(path.resolveSibling(path.getFileName() + "-shm"));
             Files.copy(backup, path, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
             connection();
             settingsCache.clear();
