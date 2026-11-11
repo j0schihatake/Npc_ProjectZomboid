@@ -168,6 +168,33 @@ public final class ModDatabase {
         return result;
     }
 
+    public synchronized void putFaction(String id, String name, int relation, String data) {
+        if (id == null || id.isBlank() || name == null) return;
+        try (PreparedStatement s = connection().prepareStatement(
+                "INSERT INTO factions(id,name,relation,data) VALUES(?,?,?,?) "
+                        + "ON CONFLICT(id) DO UPDATE SET name=excluded.name,relation=excluded.relation,data=excluded.data")) {
+            s.setString(1, id); s.setString(2, name); s.setInt(3, relation); s.setString(4, data == null ? "" : data);
+            s.executeUpdate();
+        } catch (Exception ignored) { }
+    }
+
+    public synchronized String faction(String id, int fallbackRelation) {
+        if (id == null) return "";
+        try (PreparedStatement s = connection().prepareStatement("SELECT name || '|' || relation FROM factions WHERE id=?")) {
+            s.setString(1, id);
+            try (ResultSet rows = s.executeQuery()) { return rows.next() ? rows.getString(1) : ""; }
+        } catch (Exception ignored) { return ""; }
+    }
+
+    public synchronized java.util.List<String> factions() {
+        var result = new java.util.ArrayList<String>();
+        try (Statement s = connection().createStatement();
+             ResultSet rows = s.executeQuery("SELECT id || '|' || name || '|' || relation FROM factions ORDER BY id")) {
+            while (rows.next()) result.add(rows.getString(1));
+        } catch (Exception ignored) { }
+        return result;
+    }
+
     public synchronized java.util.List<String[]> professionRows() {
         var result = new java.util.ArrayList<String[]>();
         try (Statement s = connection().createStatement();

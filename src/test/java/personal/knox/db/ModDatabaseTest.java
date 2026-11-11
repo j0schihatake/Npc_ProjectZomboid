@@ -25,6 +25,9 @@ public final class ModDatabaseTest {
         assert !db.names("ru", "male", "surname").isEmpty() : "RU surname seed";
         assert !db.names("en", "male", "forename").isEmpty() : "EN forename seed";
         assert db.professionRows().size() >= 10 : "profession seed";
+        db.putFaction("own-faction-1", "Выжившие", 25, "guard");
+        assert "Выжившие|25".equals(db.faction("own-faction-1", 0)) : "faction round-trip";
+        assert db.factions().contains("own-faction-1|Выжившие|25") : "faction list";
         assert db.backupNow() : "backup";
         db.putData("identity", "npc#1", "Новое|Имя");
         assert db.restoreBackup() : "restore";

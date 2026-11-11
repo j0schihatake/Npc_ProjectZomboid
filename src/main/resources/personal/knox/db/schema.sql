@@ -6,3 +6,4 @@ CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 INSERT OR IGNORE INTO meta(key,value) VALUES('schema_version','2');
 CREATE INDEX IF NOT EXISTS names_lookup ON names(culture,gender,kind);
 CREATE INDEX IF NOT EXISTS data_kind ON data(kind);
+CREATE TABLE IF NOT EXISTS factions(id TEXT PRIMARY KEY, name TEXT NOT NULL, relation INTEGER NOT NULL DEFAULT 0, data TEXT NOT NULL DEFAULT '');
