@@ -268,6 +268,9 @@ public final class ModDatabase {
         if (target == null) return false;
         try {
             Files.createDirectories(target.getParent());
+            try (Statement checkpoint = connection().createStatement()) {
+                checkpoint.execute("PRAGMA wal_checkpoint(TRUNCATE)");
+            }
             Files.copy(path, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
             return true;
         } catch (Exception ignored) { return false; }
