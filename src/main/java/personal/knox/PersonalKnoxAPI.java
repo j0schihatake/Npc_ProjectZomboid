@@ -860,7 +860,7 @@ public final class PersonalKnoxAPI {
             for (var entry : ((java.util.Map<?, ?>) map).entrySet()) {
                 if (!Boolean.TRUE.equals(entry.getValue())) continue;
                 String name = String.valueOf(entry.getKey().getClass().getMethod("getName").invoke(entry.getKey()));
-                int marker = name.indexOf("Companions");
+                int marker = name.toLowerCase(java.util.Locale.ROOT).indexOf("companions");
                 if (marker < 0) continue;
                 String suffix = name.substring(marker + "Companions".length());
                 try {
