@@ -25,6 +25,10 @@ public final class ModDatabaseTest {
         assert !db.names("ru", "male", "surname").isEmpty() : "RU surname seed";
         assert !db.names("en", "male", "forename").isEmpty() : "EN forename seed";
         assert db.professionRows().size() >= 10 : "profession seed";
+        assert db.backupNow() : "backup";
+        db.putData("identity", "npc#1", "Новое|Имя");
+        assert db.restoreBackup() : "restore";
+        assert "Иван|Иванов".equals(db.getData("identity", "npc#1", "")) : "restored data";
         System.out.println("Mod database tests passed: settings upsert, settings dump and data round-trip.");
     }
 }
