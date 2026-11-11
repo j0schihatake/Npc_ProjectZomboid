@@ -5,16 +5,8 @@ public final class TraitBootstrap {
     private TraitBootstrap() {}
 
     public static int register() {
-        int count = 0;
-        try {
-            Class<?> trait = Class.forName("zombie.scripting.objects.CharacterTrait");
-            var register = trait.getMethod("register", String.class);
-            for (int i = 1; i <= 4; i++) {
-                register.invoke(null, "personalknox:companions" + i);
-                register.invoke(null, "PersonalKnox:Companions" + i);
-                count += 2;
-            }
-        } catch (Throwable ignored) { }
-        return count;
+        // Traits are declared only in 42/media/scripts/personalknox/traits.txt.
+        // CharacterTrait.register() before ScriptManager produced null definitions.
+        return 0;
     }
 }

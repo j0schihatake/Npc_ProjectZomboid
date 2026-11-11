@@ -4,7 +4,7 @@ module personalknox
     {
         IsProfessionTrait = false,
         DisabledInMultiplayer = false,
-        CharacterTrait = companions1,
+        CharacterTrait = personalknox:companions1,
         Cost = 1,
         UIName = UI_trait_PersonalCompanions1,
         UIDescription = UI_trait_PersonalCompanions1Desc,
@@ -15,7 +15,7 @@ module personalknox
     {
         IsProfessionTrait = false,
         DisabledInMultiplayer = false,
-        CharacterTrait = companions2,
+        CharacterTrait = personalknox:companions2,
         Cost = 2,
         UIName = UI_trait_PersonalCompanions2,
         UIDescription = UI_trait_PersonalCompanions2Desc,
@@ -26,7 +26,7 @@ module personalknox
     {
         IsProfessionTrait = false,
         DisabledInMultiplayer = false,
-        CharacterTrait = companions3,
+        CharacterTrait = personalknox:companions3,
         Cost = 3,
         UIName = UI_trait_PersonalCompanions3,
         UIDescription = UI_trait_PersonalCompanions3Desc,
@@ -37,7 +37,7 @@ module personalknox
     {
         IsProfessionTrait = false,
         DisabledInMultiplayer = false,
-        CharacterTrait = companions4,
+        CharacterTrait = personalknox:companions4,
         Cost = 3,
         UIName = UI_trait_PersonalCompanions4,
         UIDescription = UI_trait_PersonalCompanions4Desc,
@@ -48,7 +48,7 @@ module personalknox
     {
         IsProfessionTrait = false,
         DisabledInMultiplayer = false,
-        CharacterTrait = companions1,
+        CharacterTrait = PersonalKnox:Companions1,
         Cost = 1,
         UIName = UI_trait_PersonalCompanions1,
         UIDescription = UI_trait_PersonalCompanions1Desc,
@@ -58,7 +58,7 @@ module personalknox
     {
         IsProfessionTrait = false,
         DisabledInMultiplayer = false,
-        CharacterTrait = companions2,
+        CharacterTrait = PersonalKnox:Companions2,
         Cost = 2,
         UIName = UI_trait_PersonalCompanions2,
         UIDescription = UI_trait_PersonalCompanions2Desc,
@@ -68,7 +68,7 @@ module personalknox
     {
         IsProfessionTrait = false,
         DisabledInMultiplayer = false,
-        CharacterTrait = companions3,
+        CharacterTrait = PersonalKnox:Companions3,
         Cost = 3,
         UIName = UI_trait_PersonalCompanions3,
         UIDescription = UI_trait_PersonalCompanions3Desc,
@@ -78,7 +78,7 @@ module personalknox
     {
         IsProfessionTrait = false,
         DisabledInMultiplayer = false,
-        CharacterTrait = companions4,
+        CharacterTrait = PersonalKnox:Companions4,
         Cost = 3,
         UIName = UI_trait_PersonalCompanions4,
         UIDescription = UI_trait_PersonalCompanions4Desc,
