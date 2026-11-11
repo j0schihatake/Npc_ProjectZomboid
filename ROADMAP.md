@@ -5438,6 +5438,14 @@ Checkpoint 11.11.2026 (не финальный релиз):
 - Исправлено: primary hand привязывается к Belt/Back при запросе; тест `weapon-slots` PASS.
 - Статус: [ ] не принято.
 
+## [x] PK-DB-002 — безопасное восстановление backup
+
+- `restoreBackup()` закрывает соединение, удаляет `-wal/-shm`, копирует `.bak` и переоткрывает БД.
+- `backup()` делает `PRAGMA wal_checkpoint(TRUNCATE)` перед копированием.
+- Unit-тест: backup → изменение → restore → старые данные.
+- Игра 0.9.41: `121/0`, новый JAR загружен.
+- Статус: [x].
+
 ## [x] PK-DB-001 — SQLite на каждое сохранение
 
 - Реализация: Java `ModDatabase` в `getSaveFolder()/PersonalKnox.db`, fallback
