@@ -28,6 +28,13 @@ local function saveState()
     data.PersonalKnoxTargetZ=targetZ
     data.PersonalKnoxEquipment=api:ownEquipmentSnapshot()
     data.PersonalKnoxIdentities=api:ownIdentitySnapshot()
+    pcall(function()
+        api:dbPutData("own", "agents", data.PersonalKnoxOwnNpc or "")
+        api:dbPutData("own", "population", data.PersonalKnoxOwnPopulation or "")
+        api:dbPutData("own", "equipment", data.PersonalKnoxEquipment or "")
+        api:dbPutData("own", "identities", data.PersonalKnoxIdentities or "")
+        api:dbPutData("own", "base", data.PersonalKnoxBase or "")
+    end)
     pcall(function() api:ownPersistIdentities() end)
     pcall(function() api:dbBackupNow() end)
     pcall(function()
@@ -169,19 +176,24 @@ function OwnNpc.install(adapters)
         local player = getSpecificPlayer(0)
         if not player or not PersonalKnoxAPI then return end
         local data = player:getModData() or {}
-        pendingEquipment = data.PersonalKnoxEquipment
+        local api0 = PersonalKnoxAPI.getInstance()
+        local function dbOr(key, fallback)
+            local value = api0:dbData("own", key, "")
+            return value ~= "" and value or fallback
+        end
+        pendingEquipment = dbOr("equipment", data.PersonalKnoxEquipment)
         pcall(function()
             local api = PersonalKnoxAPI.getInstance()
-            api:ownRestoreIdentities(data.PersonalKnoxIdentities or "")
+            api:ownRestoreIdentities(dbOr("identities", data.PersonalKnoxIdentities or ""))
             api:ownLoadIdentities()
         end)
-        pendingBase = data.PersonalKnoxBase
+        pendingBase = dbOr("base", data.PersonalKnoxBase)
         local ok, result = pcall(function()
             return PersonalKnoxAPI.getInstance():ownBootstrap(
                 player, Settings.companionCount(),
-                data.PersonalKnoxOwnNpc or "",
+                dbOr("agents", data.PersonalKnoxOwnNpc or ""),
                 data.PersonalKnoxTargetZ or "",
-                data.PersonalKnoxOwnPopulation or "",
+                dbOr("population", data.PersonalKnoxOwnPopulation or ""),
                 Settings.matchPlayerClothes())
         end)
         if ok then
