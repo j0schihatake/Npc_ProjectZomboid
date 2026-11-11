@@ -5400,6 +5400,7 @@ Checkpoint 11.11.2026 (не финальный релиз):
 - Игра: `summary passed=120 failed=0`, но `PlayerDB.loadPlayer` NPE остаётся.
 - Причина dev-запуска: ScriptManager не находит `42/media/scripts/personalknox/traits.txt`
   через symlink-путь `mods/home/...`; custom traits не регистрируются.
+- Обход для dev-cache: traits скопирован в `work/pz-cache/mods/home/.../42/media/scripts/personalknox/traits.txt`; проверка ждёт full-access.
 - Не влияет на 120 тестов, но ломает загрузку старых сохранений с trait-ссылками.
 - Нужно: корректный ScriptManager path/approval или миграция старых trait-ссылок.
 
