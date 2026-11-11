@@ -1,0 +1,42 @@
+module Kee
+{
+    character_trait_definition kee:companions_1
+    {
+        IsProfessionTrait = false,
+        DisabledInMultiplayer = false,
+        CharacterTrait = kee:companions_1,
+        Cost = 1,
+        UIName = UI_trait_KEECompanions1,
+        UIDescription = UI_trait_KEECompanions1Desc,
+    }
+
+    character_trait_definition kee:companions_2
+    {
+        IsProfessionTrait = false,
+        DisabledInMultiplayer = false,
+        CharacterTrait = kee:companions_2,
+        Cost = 2,
+        UIName = UI_trait_KEECompanions2,
+        UIDescription = UI_trait_KEECompanions2Desc,
+    }
+
+    character_trait_definition kee:companions_3
+    {
+        IsProfessionTrait = false,
+        DisabledInMultiplayer = false,
+        CharacterTrait = kee:companions_3,
+        Cost = 3,
+        UIName = UI_trait_KEECompanions3,
+        UIDescription = UI_trait_KEECompanions3Desc,
+    }
+
+    character_trait_definition kee:companions_4
+    {
+        IsProfessionTrait = false,
+        DisabledInMultiplayer = false,
+        CharacterTrait = kee:companions_4,
+        Cost = 4,
+        UIName = UI_trait_KEECompanions4,
+        UIDescription = UI_trait_KEECompanions4Desc,
+    }
+}
