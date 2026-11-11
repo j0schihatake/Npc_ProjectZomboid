@@ -5438,13 +5438,13 @@ Checkpoint 11.11.2026 (не финальный релиз):
 - Исправлено: primary hand привязывается к Belt/Back при запросе; тест `weapon-slots` PASS.
 - Статус: [ ] не принято.
 
-## [ ] PK-DB-003 — таблица фракций в SQLite
+## [x] PK-DB-003 — таблица фракций в SQLite
 
 - Добавлена `factions(id,name,relation,data)` в `schema.sql`.
 - Java API: `putFaction`, `faction`, `factions`, Lua `dbPutFaction/dbFaction/dbFactions`.
 - Unit-тест round-trip PASS.
-- Нужно игровое использование/проверка сохранения.
-- Статус: [ ].
+- Игра 0.9.42: `summary passed=121 failed=0`; таблица `factions` создана в per-save SQLite.
+- Статус: [x].
 
 ## [x] PK-DB-002 — безопасное восстановление backup
 
