@@ -127,6 +127,9 @@ public final class PersonalKnoxAPI {
     public boolean dbBackup(String target) { return database.backup(java.nio.file.Path.of(target)); }
     public boolean dbBackupNow() { return database.backupNow(); }
     public boolean dbRestoreBackup() { return database.restoreBackup(); }
+    public void dbPutFaction(String id, String name, int relation, String data) { database.putFaction(id, name, relation, data); }
+    public String dbFaction(String id, int fallbackRelation) { return database.faction(id, fallbackRelation); }
+    public String dbFactions() { return String.join("\n", database.factions()); }
     public String dbData(String kind, String id, String fallback) { return database.getData(kind, id, fallback); }
     public void dbPutData(String kind, String id, String value) { database.putData(kind, id, value); }
 
