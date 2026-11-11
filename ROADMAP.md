@@ -5378,6 +5378,15 @@ Checkpoint 11.11.2026 (не финальный релиз):
 Игровой прогон не выполнен; до 300 изменений запуск запрещён.
 Следующий шаг: набрать пакет, затем один прогон staging.
 
+## Релиз 0.9.41 — DB restore/FPS (staging)
+
+- Игра: `summary passed=121 failed=0`; FPS из sync-лога `36.65`.
+- `PK-TRAIT-001` закрыт; `CharacterTraitDefinition` NPE нет.
+- SQLite backup/restore: WAL checkpoint + удаление `-wal/-shm`; unit-тест PASS.
+- `PlayerDB.loadPlayer` NPE остаётся только на старом сохранении.
+- Игра закрыта.
+- Следующий пакет: 50 изменений.
+
 ## Релиз 0.9.40 — пакет 50 (staging)
 
 - SHA защищённого лаунчера подтверждён побайтовой копией: `25151dbf412d4e5de260b8d68a0828520b5cd34b266ad3d9dc0cb04fdd489b7c`.
