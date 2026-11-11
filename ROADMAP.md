@@ -5398,7 +5398,7 @@ Checkpoint 11.11.2026 (не финальный релиз):
 ## [ ] PK-TRAIT-001 — CharacterTraitDefinition NPE/PlayerDB
 
 - Причина: Java `TraitBootstrap` вызывал `CharacterTrait.register` до ScriptManager и создавал null-определения.
-- Исправлено: pre-registration убрана; traits объявлены только в `42/media/scripts/personalknox/traits.txt`.
+- Исправлено: pre-registration убрана; traits разделены на `personalknox/traits.txt` и `personalknox/legacy_traits.txt` для старых `PersonalKnox:Companions*`.
 - PlayerDB NPE должен уйти после загрузки traits; нужен игровой ретест.
 - Статус: [ ] ждёт прогона.
 
