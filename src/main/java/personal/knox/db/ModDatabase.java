@@ -246,6 +246,22 @@ public final class ModDatabase {
         }
     }
 
+    public synchronized boolean restoreBackup() {
+        Path backup = path.resolveSibling(path.getFileName() + ".bak");
+        if (!Files.exists(backup)) return false;
+        try {
+            close();
+            Files.copy(backup, path, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            connection();
+            settingsCache.clear();
+            return true;
+        } catch (Exception error) {
+            System.out.println("[PersonalKnox][db] restore failed " + error);
+            try { connection(); } catch (Exception ignored) { }
+            return false;
+        }
+    }
+
     public synchronized boolean backup(Path target) {
         if (target == null) return false;
         try {
