@@ -5395,6 +5395,13 @@ Checkpoint 11.11.2026 (не финальный релиз):
 - Игра закрыта после теста.
 - Следующий пакет: 50 изменений по ROADMAP.
 
+## [ ] PK-TRAIT-001 — CharacterTraitDefinition NPE/PlayerDB
+
+- Причина: Java `TraitBootstrap` вызывал `CharacterTrait.register` до ScriptManager и создавал null-определения.
+- Исправлено: pre-registration убрана; traits объявлены только в `42/media/scripts/personalknox/traits.txt`.
+- PlayerDB NPE должен уйти после загрузки traits; нужен игровой ретест.
+- Статус: [ ] ждёт прогона.
+
 ## [ ] PK-SAVE-002 — PlayerDB NPE на старом сохранении
 
 - Игра: `summary passed=120 failed=0`, но `PlayerDB.loadPlayer` NPE остаётся.
