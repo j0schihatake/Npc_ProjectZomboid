@@ -5418,7 +5418,9 @@ Checkpoint 11.11.2026 (не финальный релиз):
   через symlink-путь `mods/home/...`; custom traits не регистрируются.
 - Обход для dev-cache: traits скопирован в `work/pz-cache/mods/home/.../42/media/scripts/personalknox/traits.txt`; проверка ждёт full-access.
 - Не влияет на 120 тестов, но ломает загрузку старых сохранений с trait-ссылками.
-- Нужно: корректный ScriptManager path/approval или миграция старых trait-ссылок.
+- Найдено в blob старого save: `kee:companions_2` (KnoxEventExpanded), не trait PersonalKnox.
+- KEE-трейт не зарегистрирован (KEE SandboxOption errors), поэтому PlayerDB падает.
+- Это внешняя совместимость; наши traits загружаются.
 
 ## [x] PK-MOVE-001 — NPC не телепортируется, доходит до цели
 
