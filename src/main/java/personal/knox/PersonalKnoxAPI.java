@@ -1163,13 +1163,26 @@ public final class PersonalKnoxAPI {
 
     /** Materializes one named strategic squad without evicting other nearby A-Life bodies. */
     public boolean ownAlifeMaterializeSquad(Object player, String squadId) {
-        if (player == null || squadId == null || squadId.isBlank()) return false;
+        if (player == null || squadId == null || squadId.isBlank()) {
+            System.out.println("[PersonalKnox][alife] materialize skipped player=" + (player != null) + " id=" + squadId);
+            return false;
+        }
         try {
             double pz = ((Number) player.getClass().getMethod("getZ").invoke(player)).doubleValue();
+            int seen = 0;
             for (var squad : alife.squads()) {
-                if (squad.id().equals(squadId)) return materializeAlifeSquad(squad, pz);
+                seen++;
+                if (squad.id().equals(squadId)) {
+                    boolean ok = materializeAlifeSquad(squad, pz);
+                    System.out.println("[PersonalKnox][alife] materialize id=" + squadId
+                            + " ok=" + ok + " target=" + squad.targetX() + "," + squad.targetY());
+                    return ok;
+                }
             }
-        } catch (Throwable ignored) { }
+            System.out.println("[PersonalKnox][alife] squad not found id=" + squadId + " squads=" + seen);
+        } catch (Throwable error) {
+            System.out.println("[PersonalKnox][alife] materialize error " + error);
+        }
         return false;
     }
 
