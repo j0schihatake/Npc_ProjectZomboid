@@ -102,8 +102,8 @@ public final class OwnNpcLayer {
     }
 
     public void followTarget(double x, double y, double z) {
-        followTarget(x, y);
         if (!Double.isFinite(z)) throw new IllegalArgumentException("Invalid follow floor");
+        followTarget(x, y);
         targetZ.put("__follow__", z);
     }
 
@@ -116,6 +116,8 @@ public final class OwnNpcLayer {
     }
 
     public double targetZ(String id) {
+        if (orderOf(id) == OwnNpcOrder.FOLLOW && targetZ.containsKey("__follow__"))
+            return targetZ.get("__follow__");
         return targetZ.getOrDefault(id, targetZ.getOrDefault("__follow__", 0.0));
     }
 
