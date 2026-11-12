@@ -231,6 +231,8 @@ public final class PersonalKnoxAPI {
         String order = mode == null ? "" : mode.toUpperCase(java.util.Locale.ROOT);
         ownLayer.order(id, personal.knox.npc.own.OwnNpcOrder.valueOf(order), x, y);
         if ("FOLLOW".equals(order)) ownLayer.followTarget(x, y, z);
+        applyOwnCommandNow();
+        System.out.println("[PersonalKnox][own-command] id=" + id + " order=" + order);
         return id;
     }
 
@@ -243,7 +245,15 @@ public final class PersonalKnoxAPI {
             count++;
         }
         if ("FOLLOW".equals(order)) ownLayer.followTarget(x, y, z);
+        applyOwnCommandNow();
+        System.out.println("[PersonalKnox][own-command] all=" + count + " order=" + order);
         return count;
+    }
+
+    /** Commands are user-visible: refresh formation and body paths without waiting for the 2s runtime cadence. */
+    private void applyOwnCommandNow() {
+        ownLayer.tick(0, Math.max(1, ownLayer.count() * 2));
+        ownBodies.syncBudgeted(ownLayer);
     }
 
     public String ownOrderMode(String id, String order, double x, double y) {

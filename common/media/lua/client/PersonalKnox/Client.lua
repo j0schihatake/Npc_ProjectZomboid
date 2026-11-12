@@ -334,6 +334,7 @@ local function onContext(playerIndex, context, worldObjects, test)
         end)
         menu:addOption("Все за мной", player, function() all("FOLLOW") end)
         menu:addOption("Все стоять", player, function() all("HOLD") end)
+        menu:addOption("Прекратить всем", player, function() all("HOLD") end)
         menu:addOption("Все охранять", player, function() all("GUARD") end)
     end
     local seenOwn = {}
