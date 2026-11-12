@@ -58,7 +58,10 @@ public final class OwnNpcBodyAdapter {
         if (layer == null || unavailable) return 0;
         int moved = 0;
         for (var agent : layer.agents()) {
-            if (!agent.id().startsWith("debug#") || layer.orderOf(agent.id()) != OwnNpcOrder.FOLLOW) continue;
+            boolean starting = agent.id().startsWith("debug#");
+            boolean alife = agent.id().startsWith("alife-");
+            if (!starting && !alife) continue;
+            if (starting && layer.orderOf(agent.id()) != OwnNpcOrder.FOLLOW) continue;
             Object body = bodies.get(agent.id());
             if (body == null) continue;
             move(agent.id(), body, agent.x(), agent.y(), agent.z(),
@@ -2058,7 +2061,16 @@ public final class OwnNpcBodyAdapter {
             // usual movement path.  It follows the collision-checked waypoint
             // above; this is not a coordinate teleport.
             double distance = Math.hypot(dx, dy);
-            float step = (float) Math.min(0.14, distance);
+            // Starting companions are driven by the lightweight 250 ms follow
+            // pulse, rather than by the engine's player update every frame.  A
+            // 0.14-tile step here made their top speed only ~0.56 tile/sec, so
+            // they could never keep pace with a walking player.  This remains a
+            // bounded engine move (not a position assignment): 0.55 tiles/pulse
+            // is roughly 2.2 tiles/sec and lets a separated companion catch up.
+            // Other body work retains the conservative step used by its normal
+            // budgeted synchronisation path.
+            double maxStep = 0.55;
+            float step = (float) Math.min(maxStep, distance);
             boolean moved = false;
             if (distance > 1e-6) {
                 try {
