@@ -2031,6 +2031,15 @@ public final class OwnNpcBodyAdapter {
                         .invoke(body, (float) sx, (float) sy, (float) targetZ); }
                 catch (Throwable ignored) { }
             }
+            // Our render bodies are IsoPlayer subclasses.  Unlike an engine NPC,
+            // their path request alone does not feed an input vector, so they can
+            // remain visibly frozen with a valid route.  MoveForward writes the
+            // engine's next-position request (and therefore keeps collision and
+            // animation processing); it is a small step toward the same waypoint,
+            // not a position teleport.
+            try { body.getClass().getMethod("MoveForward", float.class, float.class, float.class, float.class)
+                    .invoke(body, 0.45f, (float) dx, (float) dy, 0f); }
+            catch (Throwable ignored) { }
             invoke(body, "setDirectionAngle", new Class<?>[]{float.class}, (float) Math.toDegrees(Math.atan2(dy, dx)));
             invoke(body, "setMoving", new Class<?>[]{boolean.class}, true);
             invoke(body, "setAnimated", new Class<?>[]{boolean.class}, true);
