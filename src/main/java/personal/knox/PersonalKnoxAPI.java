@@ -600,12 +600,18 @@ public final class PersonalKnoxAPI {
 
     public String ownRuntimeTick(Object player, int members, int bodyLimit, int moveBudget, double radius,
                                  boolean zombieAggroEnabled) {
+        return ownRuntimeTick(player, members, bodyLimit, moveBudget, radius, zombieAggroEnabled, 2);
+    }
+
+    public String ownRuntimeTick(Object player, int members, int bodyLimit, int moveBudget, double radius,
+                                 boolean zombieAggroEnabled, int spawnBudget) {
         if (player == null) return "no-player";
         try {
             double px = ((Number) player.getClass().getMethod("getX").invoke(player)).doubleValue();
             double py = ((Number) player.getClass().getMethod("getY").invoke(player)).doubleValue();
             double pz = ((Number) player.getClass().getMethod("getZ").invoke(player)).doubleValue();
             ownBodies.setActiveBodyLimit(Math.max(1, bodyLimit));
+            ownBodies.setSpawnBudget(spawnBudget);
             ownGroup("player-squad", "own", Math.max(1, members), px, py);
             ownSync(px, py, radius, Math.max(1, bodyLimit));
             ownFollowTarget3(px, py, pz);
@@ -627,7 +633,9 @@ public final class PersonalKnoxAPI {
 
     public int ownBodiesSync() { return ownBodies.sync(ownLayer); }
     public void ownSetMoveBudget(int value) { ownBodies.setMoveBudget(value); }
+    public void ownSetSpawnBudget(int value) { ownBodies.setSpawnBudget(value); }
     public void ownSetSyncBudget(int value) { ownBodies.setSyncBudgetMs(value); }
+    public void ownSetAlertChatterFrequency(int value) { ownBodies.setAlertChatterFrequency(value); }
     public int ownRetargetZombies(boolean enabled) { return ownBodies.retargetZombies(enabled); }
     public void ownSetIdentityRussianFirst(boolean value) { ownBodies.setPreferRussianNames(value); }
     public double ownCombatDamage(int weaponLevel, int skill, int condition, int conditionMax, boolean ranged) {
@@ -836,7 +844,7 @@ public final class PersonalKnoxAPI {
         ownBodies.pinBody(event.agentId());
         ownLayer.order(event.agentId(), personal.knox.npc.own.OwnNpcOrder.FOLLOW, x + 3, y);
         ownLayer.followTarget(x, y);
-        ownBodies.sync(ownLayer);
+        ownBodies.syncBudgeted(ownLayer);
         return event.agentId();
     }
 

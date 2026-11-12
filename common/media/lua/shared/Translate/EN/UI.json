@@ -22,6 +22,8 @@
   "UI_PersonalKnox_BodySyncBudgetHint": "Time budget per sync; lower means smoother frames",
   "UI_PersonalKnox_BodyMoveBudgetHint": "Lower means fewer pathfinding calls and better FPS",
   "UI_PersonalKnox_ActiveBodyLimitHint": "Caps rendered bodies; strategic population stays intact",
+  "UI_PersonalKnox_BodySpawnBudget": "NPC body spawn budget per sync",
+  "UI_PersonalKnox_BodySpawnBudgetHint": "Lower spreads body creation across ticks and prevents loading stutters",
   "UI_PersonalKnox_ShowStartHintHint": "Shows F7/right-click hint once at game start",
   "UI_optionscreen_binding_PersonalKnoxRecall": "Recall companions: stop tasks and follow",
   "UI_PersonalKnox_SettingsTitle": "PersonalKnox — our squad",

@@ -65,8 +65,9 @@ local function tick()
     if ownActive > members then members = ownActive end
     local px, py, pz = player:getX(), player:getY(), player:getZ()
     api:ownSetSyncBudget(Settings.bodySyncBudgetMs())
+    api:ownSetAlertChatterFrequency(Settings.chatterFrequency())
     local runtime = api:ownRuntimeTick(player, members, Settings.activeBodyLimit(),
-        Settings.bodyMoveBudget(), 80, Settings.zombieAttackOwnNpc())
+        Settings.bodyMoveBudget(), 80, Settings.zombieAttackOwnNpc(), Settings.bodySpawnBudget())
     if now - lastAlifeSettings >= 10000 then
         lastAlifeSettings = now
         for _, key in ipairs({"factionCount","patrolCount","eventFrequency","raidFrequency","ambushChance","checkpointChance","sniperChance","punitiveChance","baseRaidChance","nearRadius","farRadius","budgetMs","maxSquads","memoryDays","warningChance","leaveChance","regroupMorale","woundedPercent","radioRange","diagnostics"}) do

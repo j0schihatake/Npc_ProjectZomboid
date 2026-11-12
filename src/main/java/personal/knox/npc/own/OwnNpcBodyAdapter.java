@@ -26,12 +26,15 @@ public final class OwnNpcBodyAdapter {
     private final OwnNpcPathRequests pathRequests = new OwnNpcPathRequests();
     private volatile int factionRangedChance = 40;
     private volatile int factionMeleeChance = 40;
-    private volatile boolean groupAlert = false;
+    private final Map<String, Long> alertUntil = new HashMap<>();
+    private final Map<String, Long> lastAlertSpeech = new HashMap<>();
+    private volatile int alertChatterFrequency = 2;
     private final Map<String, Long> lastCare = new java.util.concurrent.ConcurrentHashMap<>();
 
     private long lastMoveLog;
     private long lastSyncLog;
     private int moveBudget = 8;
+    private int spawnBudget = 2;
     private int activeBodyLimit = 12;
     private int moveSkip;
     private int syncBudgetMs = 8;
@@ -58,7 +61,6 @@ public final class OwnNpcBodyAdapter {
             var zombies = playerPos == null ? zombieSnapshot(cell)
                     : zombieSnapshotNear(cell, playerPos[0], playerPos[1], 40);
             if (layer.alarm() > 0) {
-                groupAlert = true;
                 try { layer.guardBase(); } catch (Throwable ignored) { }
             }
             var agents = layer.agents();
@@ -68,15 +70,17 @@ public final class OwnNpcBodyAdapter {
                 if (!activeIds.contains(id)) removeBody(id);
             }
             var activeAgents = new java.util.ArrayList<OwnNpcAgent>();
+            int spawned = 0;
             for (var agent : agents) {
                 seen.add(agent.id());
                 if (!activeIds.contains(agent.id())) continue;
                 activeAgents.add(agent);
                 if (bodies.get(agent.id()) == null) {
+                    if (budgeted && spawned >= spawnBudget) continue;
                     try {
                         Object created = create(cell, agent.id(), (int) agent.x(), (int) agent.y(),
                                 (int) agent.z(), agent.factionId());
-                        if (created != null) bodies.put(agent.id(), created);
+                        if (created != null) { bodies.put(agent.id(), created); spawned++; }
                     } catch (Throwable spawnError) {
                         System.out.println("[PersonalKnox] Own body spawn skipped " + agent.id()
                                 + ": " + spawnError.getMessage());
@@ -96,7 +100,7 @@ public final class OwnNpcBodyAdapter {
                 if (body != null) {
                     rememberWeapon(agent.id(), body);
                     syncHealth(layer, agent.id(), body);
-                    boolean threatened = groupAlert || lastAim.containsKey(agent.id());
+                    boolean threatened = alerted(agent.id(), body, System.currentTimeMillis()) || lastAim.containsKey(agent.id());
                     if (agent.state().bleeding() || agent.state().health() < 99) {
                         autoCare(agent.id(), body, layer);
                     }
@@ -147,21 +151,7 @@ public final class OwnNpcBodyAdapter {
             }
             if (totalAgents > 0) syncCursor = (startAgent + processed) % totalAgents;
             if (processed > 0) moveSkip = (moveSkip + Math.min(moveBudget, processed)) % processed;
-            boolean anyThreat = !lastAim.isEmpty();
-            if (anyThreat && !groupAlert) {
-                groupAlert = true;
-                int drawn = 0;
-                String speaker = null;
-                for (var agent : layer.agents()) {
-                    if (draw(agent.id()).startsWith("drawn ")) drawn++;
-                    if (speaker == null) speaker = agent.id();
-                }
-                String phrase = OwnNpcAlert.phrase(java.util.concurrent.ThreadLocalRandom.current().nextInt());
-                if (speaker != null) speak(speaker, phrase);
-                System.out.println("[PersonalKnox][own-alert] group weapon drawn=" + drawn + " phrase=" + phrase);
-            } else if (!anyThreat) {
-                groupAlert = false;
-            }
+            alertUntil.entrySet().removeIf(entry -> entry.getValue() <= System.currentTimeMillis());
             if (System.currentTimeMillis() - lastMoveLog >= 10_000L) {
                 lastMoveLog = System.currentTimeMillis();
                 for (var agent : layer.agents()) {
@@ -203,6 +193,8 @@ public final class OwnNpcBodyAdapter {
     public int count() { return bodies.size(); }
     public void pinBody(String id) { if (id != null && !id.isBlank()) pinnedBodies.add(id); }
     public void setMoveBudget(int value) { moveBudget = Math.max(1, Math.min(64, value)); }
+    public void setSpawnBudget(int value) { spawnBudget = Math.max(1, Math.min(8, value)); }
+    public void setAlertChatterFrequency(int value) { alertChatterFrequency = Math.max(0, Math.min(3, value)); }
     public void setActiveBodyLimit(int value) { activeBodyLimit = Math.max(4, Math.min(64, value)); }
     public void setSyncBudgetMs(int value) { syncBudgetMs = Math.max(2, Math.min(50, value)); }
 
@@ -1107,7 +1099,7 @@ public final class OwnNpcBodyAdapter {
         if (now - lastZombieAggro < 500L) return 0;
         lastZombieAggro = now;
         int changed = 0;
-        boolean ownNpcThreat = false;
+        var alertedIds = new HashSet<String>();
         try {
             Object cell = currentCell();
             double[] player = playerPosition();
@@ -1126,17 +1118,17 @@ public final class OwnNpcBodyAdapter {
                 boolean currentOwn = !bodyId(target).isEmpty();
                 boolean currentOther = target != null && target != playerBody && !currentOwn;
                 var choice = ZombieTargetPolicy.choose(currentOwn, currentOther, playerDistance, ownDistance, 12, 16);
-                if (currentOwn && choice == ZombieTargetPolicy.Choice.KEEP) ownNpcThreat = true;
+                if (currentOwn && choice == ZombieTargetPolicy.Choice.KEEP) alertedIds.add(bodyId(target));
                 if (choice != ZombieTargetPolicy.Choice.OWN_NPC || candidate == target) continue;
                 zombie.getClass().getMethod("setTarget", Class.forName("zombie.iso.IsoMovingObject")).invoke(zombie, candidate);
                 zombie.getClass().getMethod("pathToCharacter", Class.forName("zombie.characters.IsoGameCharacter")).invoke(zombie, candidate);
                 changed++;
-                ownNpcThreat = true;
+                alertedIds.add(bodyId(candidate));
             }
         } catch (Throwable error) {
             System.out.println("[PersonalKnox][zombie-aggro] error=" + error.getClass().getSimpleName());
         }
-        if (ownNpcThreat) groupAlert = true;
+        for (var id : alertedIds) raiseAlert(id, now);
         if (changed > 0) System.out.println("[PersonalKnox][zombie-aggro] retargeted=" + changed);
         return changed;
     }
@@ -1145,10 +1137,41 @@ public final class OwnNpcBodyAdapter {
         if (zombie == null) return false;
         try {
             Object target = zombie.getClass().getMethod("getTarget").invoke(zombie);
-            if (bodyId(target).isEmpty()) return false;
-            groupAlert = true;
+            String id = bodyId(target);
+            if (id.isEmpty()) return false;
+            raiseAlert(id, System.currentTimeMillis());
             return true;
         } catch (Throwable ignored) { return false; }
+    }
+
+    private void raiseAlert(String id, long now) {
+        if (id == null || id.isBlank()) return;
+        alertUntil.put(id, now + 8_000L);
+        long cooldown = NpcAlertPolicy.speechCooldownMillis(alertChatterFrequency);
+        Long previous = lastAlertSpeech.get(id);
+        if (cooldown == Long.MAX_VALUE || (previous != null && now - previous < cooldown)) return;
+        lastAlertSpeech.put(id, now);
+        String phrase = OwnNpcAlert.phrase(java.util.concurrent.ThreadLocalRandom.current().nextInt());
+        speak(id, phrase);
+        System.out.println("[PersonalKnox][own-alert] source=" + id + " phrase=" + phrase);
+    }
+
+    private boolean alerted(String id, Object body, long now) {
+        Long own = alertUntil.get(id);
+        if (own != null && own > now) return true;
+        try {
+            double x = ((Number) body.getClass().getMethod("getX").invoke(body)).doubleValue();
+            double y = ((Number) body.getClass().getMethod("getY").invoke(body)).doubleValue();
+            for (var entry : alertUntil.entrySet()) {
+                if (entry.getValue() <= now || entry.getKey().equals(id)) continue;
+                Object source = bodies.get(entry.getKey());
+                if (source == null) continue;
+                double sx = ((Number) source.getClass().getMethod("getX").invoke(source)).doubleValue();
+                double sy = ((Number) source.getClass().getMethod("getY").invoke(source)).doubleValue();
+                if (NpcAlertPolicy.hears(Math.hypot(x - sx, y - sy), 12)) return true;
+            }
+        } catch (Throwable ignored) { }
+        return false;
     }
 
     public String identitySummary(String id) {

@@ -2,7 +2,7 @@
 local Settings = {}
 local page
 
-local DB_KEYS = {"speech","diagnostics","autoMedic","autoDrink","autoEat","infiniteDurability","autoUnstick","careSearchBags","npcSearchContainers","npcBandageStock","npcStock","npcFinds","npcVoices","performanceMode","worldgenWrites","identityRussianFirst","zombieAttackOwnNpc","npcItemAsks","openSquad","showStartHint","matchPlayerClothes","inGameTests","activeBodyLimit","bodyMoveBudget","bodySyncBudgetMs","worldgenBudget","worldgenProtection","zombiePathMode","ammoMode","reloadMode","ammoWeight","squadWindowKey","baseWindowKey","factionCount","factionMembers","factionSupplies","outpostGarrison","outpostSupplies","factionDistance","factionRanged","factionMelee","companionCount","raidMax","raidFrequency","raidIntervalMinutes","npcNeedRate","helpFrequency"}
+local DB_KEYS = {"speech","diagnostics","autoMedic","autoDrink","autoEat","infiniteDurability","autoUnstick","careSearchBags","npcSearchContainers","npcBandageStock","npcStock","npcFinds","npcVoices","performanceMode","worldgenWrites","identityRussianFirst","zombieAttackOwnNpc","npcItemAsks","openSquad","showStartHint","matchPlayerClothes","inGameTests","activeBodyLimit","bodySpawnBudget","bodyMoveBudget","bodySyncBudgetMs","chatterFrequency","worldgenBudget","worldgenProtection","zombiePathMode","ammoMode","reloadMode","ammoWeight","squadWindowKey","baseWindowKey","factionCount","factionMembers","factionSupplies","outpostGarrison","outpostSupplies","factionDistance","factionRanged","factionMelee","companionCount","raidMax","raidFrequency","raidIntervalMinutes","npcNeedRate","helpFrequency"}
 
 local function dbApi()
     return PersonalKnoxAPI and PersonalKnoxAPI.getInstance() or nil
@@ -89,6 +89,10 @@ if ok and PZAPI and PZAPI.ModOptions then
     if page and not page:getOption("activeBodyLimit") then
         page:addSlider("activeBodyLimit", getText("UI_PersonalKnox_ActiveBodyLimit"), 4, 64, 4, 12,
             getText("UI_PersonalKnox_ActiveBodyLimitHint"))
+    end
+    if page and not page:getOption("bodySpawnBudget") then
+        page:addSlider("bodySpawnBudget", getText("UI_PersonalKnox_BodySpawnBudget"), 1, 8, 1, 2,
+            getText("UI_PersonalKnox_BodySpawnBudgetHint"))
     end
     if page and not page:getOption("bodyMoveBudget") then
         page:addSlider("bodyMoveBudget", getText("UI_PersonalKnox_BodyMoveBudget"), 2, 32, 2, 8,
@@ -246,6 +250,11 @@ function Settings.reloadOnlyWhenEmpty() return Settings.ammoMode() == 4 end
 function Settings.autoUnstick() return value("autoUnstick", true) end
 function Settings.careSearchBags() return value("careSearchBags", true) end
 function Settings.npcVoices() return value("npcVoices", true) end
+function Settings.chatterFrequency()
+    local option = page and page:getOption("chatterFrequency")
+    local value = option and option:getValue() or 2
+    return type(value) == "number" and math.max(0, math.min(3, value)) or 2
+end
 function Settings.reloadMode()
     local option = page and page:getOption("reloadMode")
     if not option then return 2 end
@@ -321,6 +330,12 @@ function Settings.bodyMoveBudget()
     local option = page and page:getOption("bodyMoveBudget")
     local value = option and option:getValue() or 8
     return type(value) == "number" and math.max(2, math.min(32, value)) or 8
+end
+
+function Settings.bodySpawnBudget()
+    local option = page and page:getOption("bodySpawnBudget")
+    local value = option and option:getValue() or 2
+    return type(value) == "number" and math.max(1, math.min(8, value)) or 2
 end
 
 function Settings.activeBodyLimit()
