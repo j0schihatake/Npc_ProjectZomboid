@@ -5633,6 +5633,13 @@ Checkpoint 11.11.2026 (не финальный релиз):
 - Игра 0.9.42: `summary passed=121 failed=0`; таблица `factions` создана в per-save SQLite.
 - Статус: [x].
 
+## [x] PK-ALIFE-BODIES — materialization/route retained
+
+- Причина FAIL: `NpcState` morale=70 при допустимом 0..1.
+- Исправлено: morale=0.7; добавлена диагностика materialize.
+- Игра: `materialized=true retained=true`, `summary passed=124 failed=0`.
+- Статус: [x].
+
 ## [x] PK-DB-002 — безопасное восстановление backup
 
 - `restoreBackup()` закрывает соединение, удаляет `-wal/-shm`, копирует `.bak` и переоткрывает БД.
