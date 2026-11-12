@@ -31,6 +31,7 @@ public final class OwnNpcBodyAdapter {
     private long lastMoveLog;
     private long lastSyncLog;
     private int moveBudget = 8;
+    private int activeBodyLimit = 12;
     private int moveSkip;
     private int syncBudgetMs = 8;
     private int syncCursor;
@@ -59,8 +60,16 @@ public final class OwnNpcBodyAdapter {
                 try { layer.guardBase(); } catch (Throwable ignored) { }
             }
             var agents = layer.agents();
+            var activeIds = OwnNpcBodySelection.select(agents,
+                    playerPos == null ? 0 : playerPos[0], playerPos == null ? 0 : playerPos[1], activeBodyLimit);
+            for (var id : new HashSet<>(bodies.keySet())) {
+                if (!activeIds.contains(id)) removeBody(id);
+            }
+            var activeAgents = new java.util.ArrayList<OwnNpcAgent>();
             for (var agent : agents) {
                 seen.add(agent.id());
+                if (!activeIds.contains(agent.id())) continue;
+                activeAgents.add(agent);
                 if (bodies.get(agent.id()) == null) {
                     try {
                         Object created = create(cell, agent.id(), (int) agent.x(), (int) agent.y(),
@@ -72,13 +81,13 @@ public final class OwnNpcBodyAdapter {
                     }
                 }
             }
-            int totalAgents = agents.size();
+            int totalAgents = activeAgents.size();
             int startAgent = totalAgents == 0 ? 0 : syncCursor % totalAgents;
             int processed = 0;
             long budgetNanos = syncBudgetMs * 1_000_000L;
             for (int k = 0; k < totalAgents; k++) {
                 if (budgeted && processed > 0 && System.nanoTime() - syncStarted >= budgetNanos) break;
-                var agent = agents.get((startAgent + k) % totalAgents);
+                var agent = activeAgents.get((startAgent + k) % totalAgents);
                 int agentIndex = k;
                 processed++;
                 Object body = bodies.get(agent.id());
@@ -105,11 +114,7 @@ public final class OwnNpcBodyAdapter {
                     }
                 }
                 if (layer.agent(agent.id()) == null) {
-                    var dead = bodies.remove(agent.id());
-                    pathRequests.remove(agent.id());
-                    if (dead != null) call(dead, "removeFromWorld");
-                    pathCache.remove(agent.id());
-                    dismantles.remove(agent.id());
+                    removeBody(agent.id());
                     continue;
                 }
                 if (body == null) continue;
@@ -174,11 +179,7 @@ public final class OwnNpcBodyAdapter {
             var stale = new HashSet<>(bodies.keySet());
             stale.removeAll(seen);
             for (var id : stale) {
-                pathRequests.remove(id);
-                pathCache.remove(id);
-                dismantles.remove(id);
-                var body = bodies.remove(id);
-                call(body, "removeFromWorld");
+                removeBody(id);
             }
             long elapsedMs = (System.nanoTime() - syncStarted) / 1_000_000L;
             if (elapsedMs >= 20 || System.currentTimeMillis() - lastSyncLog >= 60_000L) {
@@ -199,7 +200,18 @@ public final class OwnNpcBodyAdapter {
 
     public int count() { return bodies.size(); }
     public void setMoveBudget(int value) { moveBudget = Math.max(1, Math.min(64, value)); }
+    public void setActiveBodyLimit(int value) { activeBodyLimit = Math.max(4, Math.min(64, value)); }
     public void setSyncBudgetMs(int value) { syncBudgetMs = Math.max(2, Math.min(50, value)); }
+
+    private void removeBody(String id) {
+        Object body = bodies.remove(id);
+        pathRequests.remove(id);
+        pathCache.remove(id);
+        dismantles.remove(id);
+        if (body == null) return;
+        call(body, "removeFromWorld");
+        call(body, "removeFromSquare");
+    }
     public void setPreferRussianNames(boolean value) { preferRussianNames = value; }
     public String nearbyObstacle(String id) {
         Object body = bodies.get(id);

@@ -600,6 +600,7 @@ public final class PersonalKnoxAPI {
             double px = ((Number) player.getClass().getMethod("getX").invoke(player)).doubleValue();
             double py = ((Number) player.getClass().getMethod("getY").invoke(player)).doubleValue();
             double pz = ((Number) player.getClass().getMethod("getZ").invoke(player)).doubleValue();
+            ownBodies.setActiveBodyLimit(Math.max(1, bodyLimit));
             ownGroup("player-squad", "own", Math.max(1, members), px, py);
             ownSync(px, py, radius, Math.max(1, bodyLimit));
             ownFollowTarget3(px, py, pz);

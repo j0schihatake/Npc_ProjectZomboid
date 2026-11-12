@@ -126,6 +126,7 @@ public final class BrainTest {
         personal.knox.npc.own.OwnNpcLayerTest.run();
         personal.knox.npc.own.OwnNpcScheduleTest.run();
         personal.knox.npc.own.OwnNpcBodyAdapterTest.run();
+        personal.knox.npc.own.OwnNpcBodySelectionTest.run();
         personal.knox.npc.own.OwnNpcCodecTest.run();
         personal.knox.npc.own.OwnNpcPopulationCodecTest.run();
         personal.knox.npc.own.OwnNpcTargetZCodecTest.run();
