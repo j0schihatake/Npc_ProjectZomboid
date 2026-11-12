@@ -14,13 +14,25 @@ function getText(key,a,b)
  return key
 end
 function isClient() return false end
-classFilesInstalled=true;PersonalKnoxAPI={}
+local apiBodyId,apiKey='',''
+local apiSingleton
+local function apiInstance()
+ if not apiSingleton then apiSingleton={
+  getInstance=function() return apiSingleton end,
+  ownBodyId=function(_,b) return apiBodyId end,
+  ownNpcKey=function(_,n) return apiKey end,
+  ownNpcBody=function(_,n) return n==apiMockNpc and apiMockBody or nil end,
+ } end
+ return apiSingleton
+end
+classFilesInstalled=true;PersonalKnoxAPI={getInstance=function() return apiInstance() end}
 Events={OnGameStart={Add=function(fn) attach=fn end}}
 local member,visible=true,true
 local body={kind='IsoNpcPlayer',getX=function() return 1 end,getY=function() return 0 end,
  getZ=function() return 0 end,isDead=function() return false end}
 local npc={getWorldObject=function() return body end}
 body.getMetaCharacter=function() return npc end
+apiMockBody=body;apiMockNpc=npc
 body.getSquare=function() return {getX=body.getX,getY=body.getY,getZ=body.getZ} end
 local player={getX=function() return 0 end,getY=function() return 0 end,getZ=function() return 0 end,
  isDead=function() return false end,CanSee=function() return visible end,getPlayerNum=function() return 0 end}
@@ -28,6 +40,9 @@ function getSpecificPlayer() return player end
 function instanceof(object,kind) return type(object)=='table' and object.kind==kind end
 function getPlayerScreenLeft() return 0 end
 function getPlayerScreenTop() return 0 end
+-- Clock mock for the harvest TTL cache test: step time manually.
+local mockNow=0
+function getTimestampMs() return mockNow end
 function getPlayerScreenWidth() return 1000 end
 function getPlayerScreenHeight() return 800 end
 local opened=0
@@ -55,6 +70,12 @@ function requestNpcMedicalCheck(num,target) assert(target==npc and num==0);medic
 function requestNpcInventory(num,target) assert(target==npc and num==0);inventory=inventory+1 end
 assert(loadstring(viewpointSource))()
 assert(loadstring(knoxUiSource))()
+nativeBuildCount=0
+local realBuild=NpcContextualActionListUI.buildNpcActions
+NpcContextualActionListUI.buildNpcActions=function(panel,t)
+ nativeBuildCount=nativeBuildCount+1
+ return realBuild(panel,t)
+end
 local Interaction=require 'PersonalKnox/Interaction'
 local tasks,reactions=0,true
 Interaction.install({isMember=function(_,target) return member and target==npc end,
@@ -88,19 +109,37 @@ invoke(taskAction);assert(tasks==1,"Preserve nil arguments and selected NPC iden
 invoke(reactionAction);assert(not reactions)
 invoke(reactionAction);assert(not reactions,"Stale toggle must not perform a different current action")
 assert(opened==0,"FPS actions must stay in Viewpoint; no mouse-only command popup")
-member=false
-invoke(invAction);invoke(taskAction)
-assert(inventory==1 and tasks==1,"Rebuild authorization on selection")
+-- PK-HARVEST-STATUS-DETECT: a click runs the permission captured at harvest
+-- time, so a transient CanSee/detection blip at click time cannot swallow it
+-- (the live defect: one near NPC's Check Status silently did nothing).
+visible=false
+invoke(taskAction);assert(tasks==2,"Click must run the harvest-time authorization")
+visible=true;member=false
+-- Rows captured while member=true stay click-runnable; authorization is
+-- rebuilt by the next TTL window, which must drop squad rows for strangers.
+mockNow=mockNow+301
 local outsider=ViewpointInteract.harvest(player,body)
 assert(#outsider.labels==2,"Strangers get native talk/medical only")
 visible=false
+mockNow=mockNow+301
 assert(#ViewpointInteract.harvest(player,body).labels==0,"No through-wall interactions")
 member=true;visible=true
 body.getX=function() return 11 end
+mockNow=mockNow+301
 assert(#ViewpointInteract.harvest(player,body).labels==0,"Distance must be rechecked")
 body.getX=function() return 1 end
 local furniture={getSquare=body.getSquare}
 assert(#ViewpointInteract.harvest(player,furniture).labels==0,"Leave unrelated object actions alone")
+-- PK-HARVEST-STATUS-DETECT: repeated harvests while aiming rebuild native and
+-- addon rows every frame and caused a visible aiming delay; a short TTL cache
+-- must serve repeated harvests without rebuilding (single build per window).
+local nativeBuilds=nativeBuildCount
+ViewpointInteract.harvest(player,body)
+ViewpointInteract.harvest(player,body)
+assert(nativeBuildCount==nativeBuilds+1,"Repeated harvests within TTL reuse the built rows")
+mockNow=mockNow+301
+ViewpointInteract.harvest(player,body)
+assert(nativeBuildCount==nativeBuilds+2,"Cache expires and rows are rebuilt")
 -- Ordinary Knox UI still uses its own session lifecycle.
 local ended=false
 panel.endSession=function() ended=true end

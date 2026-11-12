@@ -36,6 +36,28 @@ local function eligible(player, npc)
     return (ok and member) or ownBodyId(npc) ~= ""
 end
 
+-- Harvest runs every frame while aiming, and nativeActions/addonOptions/Java
+-- membership lookups per frame caused a visible aiming delay. Cache the
+-- harvested rows per target for a short TTL and reuse them between rebuilds.
+local HARVEST_TTL_MS = 300
+local HARVEST_CACHE_MAX = 32
+local harvestCache = {}
+local harvestCacheCount = 0
+
+local function cacheKey(player, npc)
+    return tostring(player and player:getPlayerNum()) .. ":" .. tostring(npc)
+end
+
+local function harvestCached(player, npc)
+    if not getTimestampMs then return false, nil end
+    local key = cacheKey(player, npc)
+    local entry = harvestCache[key]
+    if entry and getTimestampMs() - entry.at <= HARVEST_TTL_MS then
+        return true, entry
+    end
+    return false, entry
+end
+
 local function popup(player)
     local num = player:getPlayerNum()
     local menu = ISContextMenu.get(num,
@@ -87,8 +109,8 @@ local function nativeActions(player, npc)
 end
 
 local function selectNative(player, npc, label)
-    if not nearTarget(player, npc) then return end
-    -- Rebuild permissions: a former companion must not retain an inventory button.
+    -- Permission was captured when the list was built; re-checking CanSee here
+    -- is what swallowed a valid click when another body overlapped the target.
     for _, action in ipairs(nativeActions(player, npc) or {}) do
         if action.label == label and action.onSelect and not action.navigation then
             action.onSelect()
@@ -113,7 +135,8 @@ local function addonOptions(player, npc)
 end
 
 local function selectAddon(player, npc, label)
-    if not eligible(player, npc) then return end
+    -- Authorization is decided by the harvest that built this row; a click must
+    -- not re-run it (transient detection blips killed valid Check Status).
     for _, option in ipairs(addonOptions(player, npc)) do
         if option.label == label then
             option.fn(option.target, unpack(option.args, 1, option.n))
@@ -157,18 +180,48 @@ function Interaction.attach()
                 table.insert(result.labels, name)
                 table.insert(result.enabled, true)
             end
-            if nearTarget(player, npc) then
-                local squadLabel = getText("ContextMenu_PersonalKnox_Squad")
+            local near = nearTarget(player, npc)
+            local squadLabel = getText("ContextMenu_PersonalKnox_Squad")
+            local cached, entry = harvestCached(player, npc)
+            if cached and entry.near == near and #entry.rows > 0 then
+                for _, row in ipairs(entry.rows) do
+                    add(row.group, row.label, row.select)
+                end
+                return result
+            end
+            local rows = {}
+            local function buildRow(group, label, select)
+                rows[#rows + 1] = {group=group, label=label, select=select}
+                add(group, label, select)
+            end
+            if near then
                 for _, action in ipairs(nativeActions(player, npc) or {}) do
                     if action.onSelect and not action.navigation and action.label ~= squadLabel then
-                        add("Knox", action.label, selectNative)
+                        buildRow("Knox", action.label, selectNative)
                     end
                 end
                 if eligible(player, npc) then
                     for _, option in ipairs(addonOptions(player, npc)) do
-                        add(squadLabel, option.label, selectAddon)
+                        buildRow(squadLabel, option.label, selectAddon)
                     end
                 end
+            end
+            local key = cacheKey(player, npc)
+            if not harvestCache[key] then harvestCacheCount = harvestCacheCount + 1 end
+            harvestCache[key] = {at=getTimestampMs and getTimestampMs() or 0, near=near, rows=rows}
+            if harvestCacheCount > HARVEST_CACHE_MAX then
+                -- Cheap bounded sweep: drop expired entries.
+                local now = getTimestampMs and getTimestampMs() or 0
+                local kept = 0
+                local survivors = {}
+                for k, entry in pairs(harvestCache) do
+                    if now - entry.at <= HARVEST_TTL_MS then
+                        survivors[k] = entry
+                        kept = kept + 1
+                    end
+                end
+                harvestCache = survivors
+                harvestCacheCount = kept
             end
             return result
         end

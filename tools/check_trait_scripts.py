@@ -3,6 +3,10 @@ from pathlib import Path
 import re
 
 ROOT = Path(__file__).resolve().parents[1]
+KEE_SAVE_COMPAT_TRAITS = {
+    'kee:companions_1', 'kee:companions_2', 'kee:companions_3',
+    'kee:companions_4', 'kee:nosy_neighbor', 'kee:town_local',
+}
 
 
 def validate(text):
@@ -65,6 +69,14 @@ def main():
     if sample_ids != ['a:b']:
         raise AssertionError('Trait definition parser failed')
     paths = sorted((ROOT / '42/media/scripts').rglob('*.txt'))
+    registry = ROOT / 'common/media/registries.lua'
+    registered = {
+        match.group(1).strip().lower()
+        for match in re.finditer(r'CharacterTrait\.register\("([^"]+)"\)', registry.read_text(encoding='utf-8'))
+    }
+    missing_compat = KEE_SAVE_COMPAT_TRAITS - registered
+    if missing_compat:
+        raise SystemExit('missing KEE save-compat registry ids: ' + ', '.join(sorted(missing_compat)))
     for path in paths:
         lines = path.read_text(encoding='utf-8-sig').splitlines()
         if len(lines) < 2 or not lines[-1].lstrip().startswith('//'):
