@@ -21,6 +21,36 @@ def validate(text):
         raise ValueError(f'unclosed block at line {opened[-1]}')
 
 
+def trait_definition_ids(text):
+    # B42 resolves the CharacterTrait field through the CHARACTER_TRAIT registry;
+    # the type must be registered in media/registries.lua (ModRegistries.init),
+    # otherwise script load and player save load crash with NPE.
+    block = re.compile(r'character_trait_definition\s+(\S+)\s*\{(.*?)\}', re.DOTALL)
+    ids = []
+    for match in block.finditer(text):
+        field = re.search(r'CharacterTrait\s*=\s*([^,\n]+)', match.group(2))
+        ids.append(field.group(1).strip() if field else None)
+    return ids
+
+
+def require_registered_traits(ids, label):
+    registry = ROOT / 'common/media/registries.lua'
+    if not registry.is_file():
+        raise SystemExit(f'{label}: common/media/registries.lua is missing')
+    registered = set()
+    for line in registry.read_text(encoding='utf-8').splitlines():
+        match = re.match(r'\s*CharacterTrait\.register\("([^"]+)"\)', line)
+        if match:
+            registered.add(match.group(1).strip().lower())
+    for index, trait_id in enumerate(ids, 1):
+        if not trait_id or trait_id.lower() not in registered:
+            raise SystemExit(
+                f'{label}: character_trait_definition #{index} uses CharacterTrait={trait_id} '
+                'not registered in common/media/registries.lua'
+            )
+    return len(registered)
+
+
 def main():
     for sample in ('module Test { trait One {}', 'module Test {} }'):
         try:
@@ -29,6 +59,11 @@ def main():
             continue
         raise AssertionError('Malformed script accepted')
     validate('module Test { trait One { Text = "}", } /* { */ // }\n }')
+    sample_ids = trait_definition_ids(
+        'module Test { character_trait_definition a:b { CharacterTrait = a:b, } }\n// end'
+    )
+    if sample_ids != ['a:b']:
+        raise AssertionError('Trait definition parser failed')
     paths = sorted((ROOT / '42/media/scripts').rglob('*.txt'))
     for path in paths:
         lines = path.read_text(encoding='utf-8-sig').splitlines()
@@ -36,9 +71,12 @@ def main():
             raise SystemExit(f'{path.relative_to(ROOT)}: require a terminal comment after module closure')
         try:
             validate('\n'.join(lines))
+            trait_ids = trait_definition_ids('\n'.join(lines))
         except ValueError as error:
             raise SystemExit(f'{path.relative_to(ROOT)}: {error}') from error
-    print(f'PZ script block checks passed: {len(paths)} files; missing/extra brace regression covered.')
+        require_registered_traits(trait_ids, path.relative_to(ROOT))
+    print(f'PZ script block checks passed: {len(paths)} files; missing/extra brace regression covered; '
+          'trait CharacterTrait ids verified against common/media/registries.lua.')
 
 
 if __name__ == '__main__':
