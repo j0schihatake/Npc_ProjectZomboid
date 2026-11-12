@@ -1190,7 +1190,7 @@ public final class PersonalKnoxAPI {
         String id = "alife-" + squad.id();
         var plan = personal.knox.alife.AlifeMaterializationPlan.forSquad(squad);
         if (ownLayer.agent(id) == null) {
-            var state = new personal.knox.npc.NpcState(100, 0.3, 0.3, 0.3, 70, false, false,
+            var state = new personal.knox.npc.NpcState(100, 0.3, 0.3, 0.3, 0.7, false, false,
                     personal.knox.npc.NpcState.Role.GUARD, personal.knox.npc.NpcState.Task.GUARD);
             ownLayer.spawn(new personal.knox.npc.own.OwnNpcAgent(id, squad.factionId(),
                     squad.x(), squad.y(), pz, plan.targetX(), plan.targetY(), squad.supplies(), state));
