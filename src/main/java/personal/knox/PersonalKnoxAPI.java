@@ -614,7 +614,13 @@ public final class PersonalKnoxAPI {
             double pz = ((Number) player.getClass().getMethod("getZ").invoke(player)).doubleValue();
             ownBodies.setActiveBodyLimit(Math.max(1, bodyLimit));
             ownBodies.setSpawnBudget(spawnBudget);
-            ownGroup("player-squad", "own", Math.max(1, members), px, py);
+            // Starting companions are already concrete agents.  Promoting a
+            // second player-squad for them duplicates bodies and work every tick.
+            if (personal.knox.npc.own.OwnNpcRuntimePolicy.hasStartingCompanions(ownLayer.agents())) {
+                if (ownPopulation.group("player-squad") != null) ownPopulation.remove("player-squad");
+            } else {
+                ownGroup("player-squad", "own", Math.max(1, members), px, py);
+            }
             ownSync(px, py, radius, Math.max(1, bodyLimit));
             ownFollowTarget3(px, py, pz);
             double elapsedHours = 0;
@@ -1086,22 +1092,39 @@ public final class PersonalKnoxAPI {
                 if (squad.distanceTo(px, py) > 80) continue;
                 String id = "alife-" + squad.id();
                 near.add(id);
-                var plan = personal.knox.alife.AlifeMaterializationPlan.forSquad(squad);
-                if (ownLayer.agent(id) == null) {
-                    var state = new personal.knox.npc.NpcState(100, 0.3, 0.3, 0.3, 70, false, false,
-                            personal.knox.npc.NpcState.Role.GUARD, personal.knox.npc.NpcState.Task.GUARD);
-                    ownLayer.spawn(new personal.knox.npc.own.OwnNpcAgent(id, squad.factionId(),
-                            squad.x(), squad.y(), pz, plan.targetX(), plan.targetY(), squad.supplies(), state));
-                }
-                // Apply this on the first promotion too: an agent must have the
-                // same mission immediately, not only after the next A-Life tick.
-                ownLayer.order(id, plan.order(), plan.targetX(), plan.targetY());
-                count++;
+                if (materializeAlifeSquad(squad, pz)) count++;
             }
             for (var agent : ownLayer.agents())
                 if (agent.id().startsWith("alife-") && !near.contains(agent.id())) ownLayer.remove(agent.id());
             return count;
         } catch (Throwable error) { return 0; }
+    }
+
+    /** Materializes one named strategic squad without evicting other nearby A-Life bodies. */
+    public boolean ownAlifeMaterializeSquad(Object player, String squadId) {
+        if (player == null || squadId == null || squadId.isBlank()) return false;
+        try {
+            double pz = ((Number) player.getClass().getMethod("getZ").invoke(player)).doubleValue();
+            for (var squad : alife.squads()) {
+                if (squad.id().equals(squadId)) return materializeAlifeSquad(squad, pz);
+            }
+        } catch (Throwable ignored) { }
+        return false;
+    }
+
+    private boolean materializeAlifeSquad(personal.knox.alife.Squad squad, double pz) {
+        String id = "alife-" + squad.id();
+        var plan = personal.knox.alife.AlifeMaterializationPlan.forSquad(squad);
+        if (ownLayer.agent(id) == null) {
+            var state = new personal.knox.npc.NpcState(100, 0.3, 0.3, 0.3, 70, false, false,
+                    personal.knox.npc.NpcState.Role.GUARD, personal.knox.npc.NpcState.Task.GUARD);
+            ownLayer.spawn(new personal.knox.npc.own.OwnNpcAgent(id, squad.factionId(),
+                    squad.x(), squad.y(), pz, plan.targetX(), plan.targetY(), squad.supplies(), state));
+        }
+        // Apply this on the first promotion too: an agent must have the same
+        // mission immediately, not only after the next A-Life tick.
+        ownLayer.order(id, plan.order(), plan.targetX(), plan.targetY());
+        return true;
     }
 
     /** True when a rendered A-Life representative still has its strategic destination. */

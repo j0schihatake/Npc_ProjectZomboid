@@ -95,6 +95,7 @@ public final class BrainTest {
         catch (IllegalArgumentException expected) { }
         ReactionTest.run();
         personal.knox.alife.AlifeMaterializationPlanTest.run();
+        personal.knox.npc.own.OwnNpcRuntimePolicyTest.run();
         SupplyEligibilityTest.run();
         KnoxTransferProbeTest.run();
         KnoxRosterTest.run();

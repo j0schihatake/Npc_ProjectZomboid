@@ -532,8 +532,8 @@ function Tests.run(player)
         local px, py, pz = player:getX(), player:getY(), player:getZ()
         local tx, ty = px + 6, py + 2
         api:alifeSquad("ingame-route", "patrol", 2, 100, 4, "TRAVEL", px + 1, py, pz, tx, ty)
-        local count = api:ownAlifeMaterialize(player, 8)
-        return count ~= nil and count >= 1
+        local materialized = api:ownAlifeMaterializeSquad(player, "ingame-route")
+        return materialized == true
             and api:ownAlifeRouteRetained("alife-ingame-route", tx, ty) == true
     end)
     check("alife-advanced", function()
