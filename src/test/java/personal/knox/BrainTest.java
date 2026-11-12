@@ -96,6 +96,7 @@ public final class BrainTest {
         ReactionTest.run();
         personal.knox.alife.AlifeMaterializationPlanTest.run();
         personal.knox.npc.own.OwnNpcRuntimePolicyTest.run();
+        personal.knox.npc.own.OwnNpcCombatAwarenessTest.run();
         SupplyEligibilityTest.run();
         KnoxTransferProbeTest.run();
         KnoxRosterTest.run();

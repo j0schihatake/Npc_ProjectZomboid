@@ -126,7 +126,8 @@ public final class OwnNpcBodyAdapter {
                 if (body != null) {
                     rememberWeapon(agent.id(), body);
                     syncHealth(layer, agent.id(), body);
-                    boolean threatened = alerted(agent.id(), body, System.currentTimeMillis()) || lastAim.containsKey(agent.id());
+                    boolean threatened = combatRelevant(layer, agent, body, zombies, playerPos,
+                            System.currentTimeMillis()) || lastAim.containsKey(agent.id());
                     if (agent.state().bleeding() || agent.state().health() < 99) {
                         autoCare(agent.id(), body, layer);
                     }
@@ -1284,6 +1285,31 @@ public final class OwnNpcBodyAdapter {
             }
         } catch (Throwable ignored) { }
         return false;
+    }
+
+    /** Uses the already-bounded zombie snapshot; never performs a new world scan. */
+    private boolean combatRelevant(OwnNpcLayer layer, OwnNpcAgent agent, Object body,
+                                   java.util.List<Object[]> zombies, double[] playerPos, long now) {
+        boolean alert = alerted(agent.id(), body, now);
+        try {
+            double bx = ((Number) body.getClass().getMethod("getX").invoke(body)).doubleValue();
+            double by = ((Number) body.getClass().getMethod("getY").invoke(body)).doubleValue();
+            double npcToZombie = Double.POSITIVE_INFINITY;
+            double playerToZombie = Double.POSITIVE_INFINITY;
+            if (zombies != null) for (var zombie : zombies) {
+                npcToZombie = Math.min(npcToZombie, Math.hypot((double) zombie[1] - bx, (double) zombie[2] - by));
+                if (playerPos != null)
+                    playerToZombie = Math.min(playerToZombie,
+                            Math.hypot((double) zombie[1] - playerPos[0], (double) zombie[2] - playerPos[1]));
+            }
+            // No zombie in the current snapshot: preserve only an explicit alert.
+            if (!Double.isFinite(npcToZombie)) return alert;
+            double npcToPlayer = playerPos == null ? Double.POSITIVE_INFINITY
+                    : Math.hypot(bx - playerPos[0], by - playerPos[1]);
+            return OwnNpcCombatAwareness.engage(alert, layer.orderOf(agent.id()), npcToZombie,
+                    Double.isFinite(playerToZombie) ? playerToZombie : Double.MAX_VALUE,
+                    Double.isFinite(npcToPlayer) ? npcToPlayer : Double.MAX_VALUE);
+        } catch (Throwable ignored) { return alert; }
     }
 
     public String identitySummary(String id) {
