@@ -149,9 +149,9 @@ function Tests.run(player)
         print("[PersonalKnox][ingame-test][sweep] before="..tostring(before).." after="..tostring(after))
         local damaged = 0
         for token in string.gmatch(after, "z%d+=[%d%.]+") do
-            local value = tonumber(token:match("=[%d%.]+$"))
+            local value = tonumber(token:match("[%d%.]+$"))
             local prior = before:match(token:sub(1, token:find("=") - 1) .. "=[%d%.]+")
-            local priorValue = prior and tonumber(prior:match("=[%d%.]+$")) or nil
+            local priorValue = prior and tonumber(prior:match("[%d%.]+$")) or nil
             if value ~= nil and priorValue ~= nil and value < priorValue then damaged = damaged + 1 end
         end
         api:ownDebugZombieClear()
