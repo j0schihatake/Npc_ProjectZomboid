@@ -20,6 +20,29 @@
 
 ### Аудит и дефекты перед новым пакетом
 
+- [x] PK-VIEWPOINT-INTERACT-20261112: ЗАКРЫТО 12.11.2026 (коммиты
+  84fdeae, d56a120, 1f520d7, dc813f3; слито в development, HEAD dc813f3).
+  Жалоба: в прицеле Viewpoint контур и контекстное меню только у одного
+  собственного NPC, «Проверить состояние» не выполнялось, ключ
+  ContextMenu_PersonalKnox_Squad выводился сырым. Причины: (1) регрессия
+  0abe97f — тела получили displayName вместо «PK-<id>», а Client.lua искал
+  префикс; (2) harvest-обёртка Interaction.lua принимала только Knox
+  IsoNpcPlayer/getWorldObject, наши тела — подкласс IsoPlayer; (3) ключ
+  Squad отсутствовал в RU/EN UI.json; (4) (int)-обрезка дробной позиции
+  строя 0.9 в OwnNpcBodyAdapter сворачивала отряд в одну клетку — луч
+  Viewpoint попадал в один перекрытый target-бокс. Исправлено: детект
+  своих тел через PersonalKnoxAPI:ownBodyId (Client.lua + собственная
+  ownBodyObject в Interaction.lua, Knox-обёртки не задеты), перевод Squad,
+  спавн по int-клетке с точной setX/setY/setZ после (B42-конструктор
+  IsoPlayer принимает int — попытка с float давала argument type mismatch
+  на каждом спавне, поймано живым прогоном). Доказательства: check_lua
+  PASS; build.py — все Java-тесты зелёные; прогон 21:58 (PID 1277756)
+  summary passed=124 failed=0, тела отряда на разных дробных позициях
+  (debug#1–3: 8118.5/12226.5, 8118.5/12228.5, 8119.5/12226.5;
+  own-faction-1: 8095.4, 8096.3, 8097.2), 0 ошибок контекст-меню.
+  Живая проверка контура/меню у всех тел — за оператором (в сценарии
+  правый клик не эмулируется).
+
 - [x] PK-LOAD-PARSER-OOM-20261112: ЗАКРЫТО 12.11.2026 игровыми прогонами.
   Причина stalls — терминальная скобка/маркер в disposable VFS-копии traits;
   исправлено структурой traits.txt и build-guard терминального комментария
