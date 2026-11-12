@@ -28,6 +28,26 @@ public final class OwnNpcCombatTest {
         assert Math.abs(away.x() - 3) < 1e-9 && Math.abs(away.y()) < 1e-9;
         var close = OwnNpcCombat.retreatPoint(8, 0, 0, 0, 6, 2);
         assert close.x() == 8 && close.y() == 0;
-        System.out.println("Own-NPC combat tests passed: nearest visible, melee kill, ranged ammo and invalid input.");
+        var a = new OwnNpcCombat.Target("za", 1.2, 0, 50, true);
+        var b = new OwnNpcCombat.Target("zb", 1.1, 0.3, 50, true);
+        var c = new OwnNpcCombat.Target("zc", 1.0, -0.2, 50, true);
+        var d = new OwnNpcCombat.Target("zd", 3.0, 0, 50, true);
+        var e = new OwnNpcCombat.Target("ze", 0.9, 0.1, 50, false);
+        var sweep3 = OwnNpcCombat.sweep(java.util.List.of(a, b, c, d, e), 0, 0, 1.6, 3);
+        assert sweep3.size() == 3 && sweep3.get(0).id().equals("zc")
+                && sweep3.get(1).id().equals("zb") && sweep3.get(2).id().equals("za")
+                : "Sweep hits up to cap nearest-first; hidden and out-of-reach excluded";
+        var sweep1 = OwnNpcCombat.sweep(java.util.List.of(a, b, c), 0, 0, 1.6, 1);
+        assert sweep1.size() == 1 && sweep1.get(0).id().equals("zc") : "One-target cap";
+        assert OwnNpcCombat.sweep(java.util.List.of(), 0, 0, 1.6, 3).isEmpty();
+        assert OwnNpcCombat.sweep(java.util.List.of(a), 0, 0, 1.6, 0).isEmpty() : "Zero cap hits nothing";
+        assert OwnNpcCombat.sweep(java.util.List.of(a), 0, 0, 1.6, -1).isEmpty() : "Negative cap hits nothing";
+        assert OwnNpcCombat.sweepTargets("Base.BaseballBat", 3, 3) == 3 : "Skilled bat sweeps three bodies";
+        assert OwnNpcCombat.sweepTargets("Base.BaseballBat", 0, 3) == 2 : "Unskilled bat hits two";
+        assert OwnNpcCombat.sweepTargets("Base.Katana", 1, 3) == 1 : "Blade hits one body";
+        assert OwnNpcCombat.sweepTargets("Base.Pistol", 1, 3) == 1 : "Firearm single target";
+        assert OwnNpcCombat.sweepTargets("Base.Hammer", 1, 3) == 1 : "Hammer single body";
+        assert OwnNpcCombat.sweepTargets(null, 1, 3) == 1 : "Unarmed one body";
+        System.out.println("Own-NPC combat tests passed: nearest visible, melee kill, ranged ammo, sweep and invalid input.");
     }
 }

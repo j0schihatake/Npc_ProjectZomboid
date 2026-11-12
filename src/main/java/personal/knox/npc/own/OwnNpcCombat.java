@@ -72,6 +72,36 @@ public final class OwnNpcCombat {
         return best;
     }
 
+    /** Heavy blunt weapons hit several adjacent bodies with one swing; others hit one. */
+    public static int sweepTargets(String fullType, int skill, int cap) {
+        int base = switch (fullType == null ? "" : fullType.toLowerCase(java.util.Locale.ROOT)) {
+            case "base.baseballbat", "base.crowbar", "base.shovel", "base.sledgehammer",
+                    "base.woodaxe", "base.axe" -> 2;
+            case "base.spear", "base.pitchfork", "base.gardenfork" -> 2;
+            default -> 1;
+        };
+        if (base <= 1) return 1;
+        int bySkill = base + Math.max(0, Math.min(10, skill)) / 3;
+        return Math.max(1, Math.min(3, Math.min(bySkill, Math.min(cap, 3))));
+    }
+
+    /** Melee sweep: up to cap nearest visible targets inside range, closest first. */
+    public static java.util.List<Target> sweep(List<Target> targets, double x, double y,
+                                               double range, int cap) {
+        if (targets == null) throw new IllegalArgumentException("Invalid target query");
+        var picked = new java.util.ArrayList<Target>();
+        if (cap <= 0 || !Double.isFinite(x + y + range) || range < 0) return picked;
+        for (var target : targets) {
+            if (target.health() <= 0 || !target.visible()) continue;
+            double distance = Math.hypot(target.x() - x, target.y() - y);
+            if (distance <= range) picked.add(target);
+        }
+        picked.sort(java.util.Comparator.comparingDouble(t ->
+                Math.hypot(t.x() - x, t.y() - y)));
+        if (picked.size() > cap) picked.subList(cap, picked.size()).clear();
+        return picked;
+    }
+
     public static Result melee(Target target, double damage) {
         return hit(target, damage, 0);
     }

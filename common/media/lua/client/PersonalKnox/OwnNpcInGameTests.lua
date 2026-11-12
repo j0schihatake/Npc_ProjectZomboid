@@ -138,6 +138,25 @@ function Tests.run(player)
         api:ownDebugZombieClear()
         return damaged
     end)
+    check("melee-sweep", function()
+        local equipped = api:ownDebugEquip(id, "Base.BaseballBat", 0)
+        if string.find(equipped, "equipped=", 1, true) == nil then print("[PersonalKnox][ingame-test][sweep] equip="..tostring(equipped)) return false end
+        local spawned = api:ownDebugZombieGroup(id, 3)
+        if string.find(spawned, "zombies=3", 1, true) == nil then print("[PersonalKnox][ingame-test][sweep] spawn="..tostring(spawned)) return false end
+        local before = api:ownDebugZombieGroupHealth()
+        api:ownDebugAttack(id)
+        local after = api:ownDebugZombieGroupHealth()
+        print("[PersonalKnox][ingame-test][sweep] before="..tostring(before).." after="..tostring(after))
+        local damaged = 0
+        for token in string.gmatch(after, "z%d+=[%d%.]+") do
+            local value = tonumber(token:match("=[%d%.]+$"))
+            local prior = before:match(token:sub(1, token:find("=") - 1) .. "=[%d%.]+")
+            local priorValue = prior and tonumber(prior:match("=[%d%.]+$")) or nil
+            if value ~= nil and priorValue ~= nil and value < priorValue then damaged = damaged + 1 end
+        end
+        api:ownDebugZombieClear()
+        return damaged >= 2
+    end)
     check("ranged-combat", function()
         local spawned = api:ownDebugZombie(id)
         if string.find(spawned, "health=", 1, true) == nil then return false end

@@ -129,7 +129,16 @@ public final class OwnNpcBodyAdapter {
                         autoCare(agent.id(), body, layer);
                     }
                     if (threatened) {
-                        attack(agent.id(), body, zombies);
+                        var nearby = zombies;
+                        try {
+                            double bx = ((Number) body.getClass().getMethod("getX").invoke(body)).doubleValue();
+                            double by = ((Number) body.getClass().getMethod("getY").invoke(body)).doubleValue();
+                            if (playerPos != null
+                                    && Math.hypot(playerPos[0] - bx, playerPos[1] - by) > 36) {
+                                nearby = zombieSnapshotNear(cell, bx, by, 16);
+                            }
+                        } catch (Throwable ignored) { }
+                        attack(agent.id(), body, nearby);
                         autoWeapon(agent.id(), true);
                         retreat(layer, agent.id(), body, agent);
                     }
@@ -505,6 +514,51 @@ public final class OwnNpcBodyAdapter {
         Object body = bodies.get(id);
         if (body == null) return;
         try { attack(id, body, zombieSnapshot(currentCell())); } catch (Throwable ignored) { }
+    }
+
+    /** Diagnostic for the threat-response path: health plus why the alerted NPC did not strike. */
+    public String debugThreatSummary(Object zombie) {
+        if (zombie == null) return "health=-1";
+        double health;
+        try {
+            health = ((Number) zombie.getClass().getMethod("getHealth").invoke(zombie)).doubleValue();
+        } catch (Throwable error) { return "health=-1 probe=" + error.getClass().getSimpleName(); }
+        var why = new StringBuilder();
+        if (alertUntil.isEmpty()) why.append("no-alerts");
+        else {
+            long now = System.currentTimeMillis();
+            int active = 0;
+            for (var until : alertUntil.values()) if (until > now) active++;
+            why.append("alerts=").append(active);
+        }
+        why.append(" aiming=").append(lastAim.size());
+        try {
+            double[] pp = playerPosition();
+            double zx0 = ((Number) zombie.getClass().getMethod("getX").invoke(zombie)).doubleValue();
+            double zy0 = ((Number) zombie.getClass().getMethod("getY").invoke(zombie)).doubleValue();
+            why.append(" playerZombieDist=").append(pp == null ? "no-player"
+                    : String.format(java.util.Locale.ROOT, "%.1f", Math.hypot(pp[0] - zx0, pp[1] - zy0)));
+            Object target = zombie.getClass().getMethod("getTarget").invoke(zombie);
+            String targetId = bodyId(target);
+            why.append(" target=").append(targetId.isEmpty() ? "none" : targetId);
+            if (!targetId.isEmpty()) {
+                Object body = bodies.get(targetId);
+                if (body == null) why.append(" body=missing");
+                else {
+                    Object weapon = body.getClass().getMethod("getPrimaryHandItem").invoke(body);
+                    why.append(" weapon=").append(weapon == null ? "none" : "present");
+                    double bx = ((Number) body.getClass().getMethod("getX").invoke(body)).doubleValue();
+                    double by = ((Number) body.getClass().getMethod("getY").invoke(body)).doubleValue();
+                    double zx = ((Number) zombie.getClass().getMethod("getX").invoke(zombie)).doubleValue();
+                    double zy = ((Number) zombie.getClass().getMethod("getY").invoke(zombie)).doubleValue();
+                    why.append(" dist=").append(String.format(java.util.Locale.ROOT, "%.1f", Math.hypot(bx - zx, by - zy)));
+                    Object cell = currentCell();
+                    var near = zombieSnapshotNear(cell, zx, zy, 40);
+                    why.append(" zombiesNear=").append(near.size());
+                }
+            }
+        } catch (Throwable error) { why.append(" probe=").append(error.getClass().getSimpleName()); }
+        return "health=" + health + " " + why;
     }
 
     public String inspect(String id) {
@@ -1673,6 +1727,7 @@ public final class OwnNpcBodyAdapter {
                     : 1.6;
             Object cell = currentCell();
             Object bodySquare = body.getClass().getMethod("getCurrentSquare").invoke(body);
+            var strikeable = new java.util.ArrayList<Object[]>();
             Object nearest = null;
             double nearestDistance = Double.MAX_VALUE;
             double nearestX = 0, nearestY = 0;
@@ -1701,6 +1756,7 @@ public final class OwnNpcBodyAdapter {
                     zombie.getClass().getMethod("setTarget", Class.forName("zombie.iso.IsoMovingObject"))
                             .invoke(zombie, body);
                 } catch (Throwable ignored) { }
+                strikeable.add(new Object[]{zombie, distance, entry[1], entry[2]});
                 if (distance < nearestDistance) {
                     nearest = zombie;
                     nearestDistance = distance;
@@ -1712,6 +1768,12 @@ public final class OwnNpcBodyAdapter {
                 lastAim.remove(id);
                 return;
             }
+            strikeable.sort(java.util.Comparator.comparingDouble(hit -> (double) hit[1]));
+            String weaponType = weapon == null ? "" : String.valueOf(
+                    weapon.getClass().getMethod("getFullType").invoke(weapon));
+            int maxTargets = ranged ? 1 : OwnNpcCombat.sweepTargets(weaponType,
+                    skillLevel(body, false), strikeable.size());
+            if (strikeable.size() > maxTargets) strikeable.subList(maxTargets, strikeable.size()).clear();
             int weaponLevel = 1;
             int condition = 1;
             int conditionMax = 1;
@@ -1729,18 +1791,29 @@ public final class OwnNpcBodyAdapter {
                     weapon.getClass().getMethod("setCurrentAmmoCount", int.class).invoke(weapon, ammo - 1);
                 } catch (Throwable ignored) { }
             }
-            double zombieHealth = ((Number) nearest.getClass().getMethod("getHealth").invoke(nearest)).doubleValue();
-            nearest.getClass().getMethod("setHealth", float.class)
-                    .invoke(nearest, (float) Math.max(0, zombieHealth - damage));
-            Object square = nearest.getClass().getMethod("getCurrentSquare").invoke(nearest);
-            body.getClass().getMethod("setAttackTargetSquare", Class.forName("zombie.iso.IsoGridSquare"))
-                    .invoke(body, square);
+            double totalDamage = 0;
+            int struck = 0;
+            for (var hit : strikeable) {
+                Object victim = hit[0];
+                double victimHealth = ((Number) victim.getClass().getMethod("getHealth").invoke(victim)).doubleValue();
+                double applied = Math.min(damage, victimHealth);
+                victim.getClass().getMethod("setHealth", float.class)
+                        .invoke(victim, (float) Math.max(0, victimHealth - damage));
+                totalDamage += applied;
+                struck++;
+                if (victim == nearest) {
+                    Object square = victim.getClass().getMethod("getCurrentSquare").invoke(victim);
+                    body.getClass().getMethod("setAttackTargetSquare", Class.forName("zombie.iso.IsoGridSquare"))
+                            .invoke(body, square);
+                }
+            }
             body.getClass().getMethod("setAttackStarted", boolean.class).invoke(body, true);
             lastAim.put(id, new double[]{nearestX, nearestY, nearestDistance, ranged ? 1 : 0});
             System.out.println("[PersonalKnox][own-combat] target=" + nearest.getClass().getSimpleName()
                     + " damage=" + String.format(java.util.Locale.ROOT, "%.1f", damage) + " skill=" + skill + " ranged=" + ranged + " scope=" + scope
                     + " weather=" + weather + " range=" + String.format(java.util.Locale.ROOT, "%.1f", range)
-                    + " distance=" + String.format(java.util.Locale.ROOT, "%.1f", nearestDistance));
+                    + " distance=" + String.format(java.util.Locale.ROOT, "%.1f", nearestDistance)
+                    + " struck=" + struck + " totalDamage=" + String.format(java.util.Locale.ROOT, "%.1f", totalDamage));
         } catch (Throwable error) {
             System.out.println("[PersonalKnox][own-combat] error: " + error);
             error.printStackTrace(System.out);

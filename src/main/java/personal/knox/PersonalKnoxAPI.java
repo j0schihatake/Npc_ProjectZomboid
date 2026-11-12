@@ -656,6 +656,7 @@ public final class PersonalKnoxAPI {
     public int ownBaseGuardAll() { return ownLayer.guardBase(); }
 
     private Object debugZombie;
+    private final java.util.List<Object> debugZombies = new java.util.ArrayList<>();
 
     public int ownGiveItems(String id, Object player) {
         Object body = ownBodies.body(id);
@@ -748,6 +749,60 @@ public final class PersonalKnoxAPI {
 
     public double ownDebugZombieHealth() { return zombieHealth(); }
 
+    /** Spawns a ring of fresh zombies around the body for melee-sweep verification. */
+    public String ownDebugZombieGroup(String id, int count) {
+        Object body = ownBodies.body(id);
+        if (body == null) return "no-body";
+        if (count < 1 || count > 8) return "count-invalid=" + count;
+        debugZombies.clear();
+        try {
+            Object world = Class.forName("zombie.iso.IsoWorld").getField("instance").get(null);
+            Object cell = world.getClass().getMethod("getCell").invoke(world);
+            Object zombieList = cell.getClass().getMethod("getZombieList").invoke(cell);
+            Class<?> zombieClass = Class.forName("zombie.characters.IsoZombie");
+            float bx = ((Number) body.getClass().getMethod("getX").invoke(body)).floatValue();
+            float by = ((Number) body.getClass().getMethod("getY").invoke(body)).floatValue();
+            float bz = ((Number) body.getClass().getMethod("getZ").invoke(body)).floatValue();
+            Object square = body.getClass().getMethod("getCurrentSquare").invoke(body);
+            for (int i = 0; i < count; i++) {
+                Object zombie;
+                try {
+                    zombie = zombieClass.getConstructor(Class.forName("zombie.iso.IsoCell")).newInstance(cell);
+                    zombieList.getClass().getMethod("add", Object.class).invoke(zombieList, zombie);
+                } catch (Throwable createError) {
+                    return "no-exact-zombie=" + createError.getClass().getSimpleName();
+                }
+                double angle = Math.PI * 2 * i / count;
+                zombieClass.getMethod("setX", float.class).invoke(zombie, (float) (bx + 0.7 * Math.cos(angle)));
+                zombieClass.getMethod("setY", float.class).invoke(zombie, (float) (by + 0.7 * Math.sin(angle)));
+                zombieClass.getMethod("setZ", float.class).invoke(zombie, bz);
+                zombieClass.getMethod("setCurrentSquare", Class.forName("zombie.iso.IsoGridSquare"))
+                        .invoke(zombie, square);
+                zombieClass.getMethod("setHealth", float.class).invoke(zombie, 100f);
+                debugZombies.add(zombie);
+            }
+            debugZombie = debugZombies.get(0);
+            return "zombies=" + debugZombies.size() + " health=" + zombieHealth();
+        } catch (Throwable error) {
+            System.out.println("[PersonalKnox][own-combat] group spawn failed: " + error);
+            return "group-failed=" + error.getClass().getSimpleName();
+        }
+    }
+
+    public String ownDebugZombieGroupHealth() {
+        if (debugZombies.isEmpty()) return "count=0";
+        var text = new StringBuilder("count=").append(debugZombies.size());
+        for (int i = 0; i < debugZombies.size(); i++) {
+            double health = -1;
+            try {
+                health = ((Number) debugZombies.get(i).getClass().getMethod("getHealth")
+                        .invoke(debugZombies.get(i))).doubleValue();
+            } catch (Throwable ignored) { }
+            text.append(" z").append(i).append("=").append(String.format(java.util.Locale.ROOT, "%.1f", health));
+        }
+        return text.toString();
+    }
+
     public String ownDebugZombieTarget(String id) {
         if (debugZombie == null) return "no-zombie";
         String result = zombieRetarget(debugZombie);
@@ -762,7 +817,7 @@ public final class PersonalKnoxAPI {
         if (debugZombie == null) return "no-zombie";
         ownBodies.retargetZombies(true);
         ownBodies.sync(ownLayer);
-        return "health=" + zombieHealth();
+        return ownBodies.debugThreatSummary(debugZombie);
     }
 
     public int ownDebugKillZombie() {
@@ -808,16 +863,30 @@ public final class PersonalKnoxAPI {
     }
 
     public int ownDebugZombieClear() {
-        if (debugZombie == null) return 0;
-        try {
-            debugZombie.getClass().getMethod("setTarget", Class.forName("zombie.iso.IsoMovingObject"))
-                    .invoke(debugZombie, new Object[]{null});
-            debugZombie.getClass().getMethod("setHealth", float.class).invoke(debugZombie, 0f);
-            debugZombie.getClass().getMethod("removeFromWorld").invoke(debugZombie);
-            debugZombie.getClass().getMethod("removeFromSquare").invoke(debugZombie);
-        } catch (Throwable ignored) { }
-        debugZombie = null;
-        return 1;
+        int removed = 0;
+        for (Object zombie : debugZombies) {
+            try {
+                zombie.getClass().getMethod("setTarget", Class.forName("zombie.iso.IsoMovingObject"))
+                        .invoke(zombie, new Object[]{null});
+                zombie.getClass().getMethod("setHealth", float.class).invoke(zombie, 0f);
+                zombie.getClass().getMethod("removeFromWorld").invoke(zombie);
+                zombie.getClass().getMethod("removeFromSquare").invoke(zombie);
+            } catch (Throwable ignored) { }
+            removed++;
+        }
+        debugZombies.clear();
+        if (debugZombie != null) {
+            try {
+                debugZombie.getClass().getMethod("setTarget", Class.forName("zombie.iso.IsoMovingObject"))
+                        .invoke(debugZombie, new Object[]{null});
+                debugZombie.getClass().getMethod("setHealth", float.class).invoke(debugZombie, 0f);
+                debugZombie.getClass().getMethod("removeFromWorld").invoke(debugZombie);
+                debugZombie.getClass().getMethod("removeFromSquare").invoke(debugZombie);
+            } catch (Throwable ignored) { }
+            debugZombie = null;
+            removed++;
+        }
+        return removed;
     }
 
     public String ownDebugAttack(String id) {
