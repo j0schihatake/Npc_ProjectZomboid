@@ -1355,7 +1355,7 @@ public final class OwnNpcBodyAdapter {
 
     private Object create(Object cell, String id, double x, double y, double z, String faction) throws Exception {
         Class<?> squareClass=Class.forName("zombie.iso.IsoGridSquare");
-        int sx = (int) Math.round(x), sy = (int) Math.round(y), sz = (int) Math.round(z);
+        int sx = (int) Math.floor(x), sy = (int) Math.floor(y), sz = (int) Math.floor(z);
         Object square=cell.getClass().getMethod("getGridSquare",int.class,int.class,int.class).invoke(cell,sx,sy,sz);
         if (square == null) {
             // A body can be requested before its exact square reaches the streamed set.
@@ -1389,7 +1389,13 @@ public final class OwnNpcBodyAdapter {
             if (p.length == 5 && p[0].isInstance(cell) && p[1].isInstance(desc)) { ctor = candidate; break; }
         }
         if (ctor == null) throw new IllegalStateException("No IsoPlayer constructor");
-        Object body = ctor.newInstance(cell, desc, (float) x, (float) y, (float) z);
+        Object body = ctor.newInstance(cell, desc, sx, sy, sz);
+        // The IsoPlayer constructor takes integer square coordinates (B42);
+        // place the body at the exact fractional spot so a 0.9-spaced
+        // formation does not collapse into one shared square.
+        body.getClass().getMethod("setX", float.class).invoke(body, (float) x);
+        body.getClass().getMethod("setY", float.class).invoke(body, (float) y);
+        body.getClass().getMethod("setZ", float.class).invoke(body, (float) z);
         invoke(body, "setNpc", new Class<?>[]{boolean.class}, true);
         invoke(body, "setZombiesDontAttack", new Class<?>[]{boolean.class}, false);
         try {
