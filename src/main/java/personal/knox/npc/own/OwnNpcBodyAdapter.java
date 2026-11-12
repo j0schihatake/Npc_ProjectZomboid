@@ -97,8 +97,10 @@ public final class OwnNpcBodyAdapter {
                 if (bodies.get(agent.id()) == null) {
                     if (budgeted && spawned >= spawnBudget) continue;
                     try {
-                        Object created = create(cell, agent.id(), (int) agent.x(), (int) agent.y(),
-                                (int) agent.z(), agent.factionId());
+                        // Pass the exact fractional position: the (int) cast collapsed a
+                        // 0.9-spaced formation into one shared square.
+                        Object created = create(cell, agent.id(), agent.x(), agent.y(),
+                                agent.z(), agent.factionId());
                         if (created != null) { bodies.put(agent.id(), created); spawned++; }
                     } catch (Throwable spawnError) {
                         System.out.println("[PersonalKnox] Own body spawn skipped " + agent.id()
@@ -1351,9 +1353,10 @@ public final class OwnNpcBodyAdapter {
         } catch (Throwable ignored) { }
     }
 
-    private Object create(Object cell, String id, int x, int y, int z, String faction) throws Exception {
+    private Object create(Object cell, String id, double x, double y, double z, String faction) throws Exception {
         Class<?> squareClass=Class.forName("zombie.iso.IsoGridSquare");
-        Object square=cell.getClass().getMethod("getGridSquare",int.class,int.class,int.class).invoke(cell,x,y,z);
+        int sx = (int) Math.round(x), sy = (int) Math.round(y), sz = (int) Math.round(z);
+        Object square=cell.getClass().getMethod("getGridSquare",int.class,int.class,int.class).invoke(cell,sx,sy,sz);
         if (square == null) {
             // A body can be requested before its exact square reaches the streamed set.
             search:
@@ -1361,11 +1364,13 @@ public final class OwnNpcBodyAdapter {
                 for (int dx = -radius; dx <= radius; dx++) for (int dy = -radius; dy <= radius; dy++) {
                     if (Math.max(Math.abs(dx), Math.abs(dy)) != radius) continue;
                     Object candidate = cell.getClass().getMethod("getGridSquare",int.class,int.class,int.class)
-                            .invoke(cell, x + dx, y + dy, z);
+                            .invoke(cell, sx + dx, sy + dy, sz);
                     if (candidate != null) {
                         square = candidate;
-                        x += dx;
-                        y += dy;
+                        sx += dx;
+                        sy += dy;
+                        x = sx;
+                        y = sy;
                         System.out.println("[PersonalKnox] Own body spawn square fallback " + dx + "," + dy);
                         break search;
                     }
@@ -1384,7 +1389,7 @@ public final class OwnNpcBodyAdapter {
             if (p.length == 5 && p[0].isInstance(cell) && p[1].isInstance(desc)) { ctor = candidate; break; }
         }
         if (ctor == null) throw new IllegalStateException("No IsoPlayer constructor");
-        Object body = ctor.newInstance(cell, desc, x, y, z);
+        Object body = ctor.newInstance(cell, desc, (float) x, (float) y, (float) z);
         invoke(body, "setNpc", new Class<?>[]{boolean.class}, true);
         invoke(body, "setZombiesDontAttack", new Class<?>[]{boolean.class}, false);
         try {

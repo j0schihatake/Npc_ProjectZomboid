@@ -149,6 +149,7 @@
   "UI_PersonalKnox_OutpostSupplies": "Outpost supplies",
   "UI_PersonalKnox_OutpostSuppliesHint": "Starting supplies per point.",
   "ContextMenu_PersonalKnox_CheckStatus": "Check status",
+  "ContextMenu_PersonalKnox_Squad": "Your squad",
   "ContextMenu_PersonalKnox_Base": "Base",
   "ContextMenu_PersonalKnox_Follow": "Follow",
   "ContextMenu_PersonalKnox_Hold": "Hold"

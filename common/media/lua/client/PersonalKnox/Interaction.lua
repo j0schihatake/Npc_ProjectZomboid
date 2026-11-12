@@ -2,18 +2,30 @@
 local Interaction = {}
 local deps
 
+-- Own bodies are IsoPlayer subclasses the adapter knows directly;
+-- Knox NPC wrappers expose their body through getWorldObject().
+local function ownBodyObject(npc)
+    if not PersonalKnoxAPI or not npc then return nil end
+    local okId, id = pcall(function() return PersonalKnoxAPI.getInstance():ownBodyId(npc) end)
+    if okId and type(id) == "string" and id ~= "" then return npc end
+    local ok, body = pcall(function() return npc:getWorldObject() end)
+    return ok and body or nil
+end
+
 local function nearTarget(player, npc)
     if isClient() or not classFilesInstalled or not player or player:isDead() or not npc then return false end
-    local body = npc:getWorldObject()
-    if not body or body:isDead() or math.abs(body:getZ() - player:getZ()) > 0.5 then return false end
+    local body = ownBodyObject(npc)
+    if not body then return false end
+    local okDead, dead = pcall(function() return body:isDead() end)
+    if okDead and dead then return false end
+    if math.abs(body:getZ() - player:getZ()) > 0.5 then return false end
     local dx, dy = body:getX() - player:getX(), body:getY() - player:getY()
     return dx * dx + dy * dy <= 100 and player:CanSee(body)
 end
 
 local function ownBodyId(npc)
-    if not PersonalKnoxAPI or not npc then return "" end
-    local ok, body = pcall(function() return npc:getWorldObject() end)
-    if not ok or not body then return "" end
+    local body = ownBodyObject(npc)
+    if not body then return "" end
     local okId, id = pcall(function() return PersonalKnoxAPI.getInstance():ownBodyId(body) end)
     return okId and id or ""
 end
@@ -129,8 +141,11 @@ function Interaction.attach()
         local original = ViewpointInteract.harvest
         ViewpointInteract.harvest = function(player, object)
             local result = original(player, object)
-            if not result or not result.labels or not result.enabled or not instanceof(object, "IsoNpcPlayer") then return result end
-            local npc = object:getMetaCharacter()
+            if not result or not result.labels or not result.enabled then return result end
+            -- Knox NPCs wrap a body in IsoNpcPlayer; our own bodies are IsoPlayer subclasses.
+            local npc = object
+            if instanceof(object, "IsoNpcPlayer") then npc = object:getMetaCharacter() end
+            if not npc then return result end
             local function add(group, label, callback)
                 local name = getText("ContextMenu_PersonalKnox_ActionLabel", group, label)
                 table.insert(ViewpointInteract.actions, {

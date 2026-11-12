@@ -158,6 +158,7 @@
   "UI_PersonalKnox_OutpostSupplies": "Припасы точки",
   "UI_PersonalKnox_OutpostSuppliesHint": "Стартовые припасы точки.",
   "ContextMenu_PersonalKnox_CheckStatus": "Проверить состояние",
+  "ContextMenu_PersonalKnox_Squad": "Свой отряд",
   "ContextMenu_PersonalKnox_Base": "База",
   "ContextMenu_PersonalKnox_Follow": "Следовать",
   "ContextMenu_PersonalKnox_Hold": "Держать"
