@@ -49,6 +49,22 @@ public final class OwnNpcBodyAdapter {
     public int sync(OwnNpcLayer layer) { return syncInternal(layer, false); }
     public int syncBudgeted(OwnNpcLayer layer) { return syncInternal(layer, true); }
 
+    /** Threatened agents are processed before the round-robin budget can skip them. */
+    static java.util.List<String> threatFirstOrder(java.util.List<String> ids,
+            java.util.Map<String, Long> alerts, java.util.Set<String> aiming, long now, int cursor) {
+        var first = new java.util.ArrayList<String>();
+        var rest = new java.util.ArrayList<String>();
+        int total = ids.size();
+        for (int k = 0; k < total; k++) {
+            String id = ids.get((cursor + k) % total);
+            Long until = alerts.get(id);
+            if ((until != null && until > now) || aiming.contains(id)) first.add(id);
+            else rest.add(id);
+        }
+        first.addAll(rest);
+        return first;
+    }
+
     private int syncInternal(OwnNpcLayer layer, boolean budgeted) {
         if (layer == null) throw new IllegalArgumentException("Missing layer");
         if (pathCache.size() > 128) pathCache.clear();
@@ -94,9 +110,14 @@ public final class OwnNpcBodyAdapter {
             int startAgent = totalAgents == 0 ? 0 : syncCursor % totalAgents;
             int processed = 0;
             long budgetNanos = syncBudgetMs * 1_000_000L;
+            var agentById = new java.util.HashMap<String, OwnNpcAgent>();
+            for (var agent : activeAgents) agentById.put(agent.id(), agent);
+            var syncOrder = threatFirstOrder(
+                    activeAgents.stream().map(OwnNpcAgent::id).toList(),
+                    alertUntil, lastAim.keySet(), System.currentTimeMillis(), startAgent);
             for (int k = 0; k < totalAgents; k++) {
                 if (budgeted && processed > 0 && System.nanoTime() - syncStarted >= budgetNanos) break;
-                var agent = activeAgents.get((startAgent + k) % totalAgents);
+                var agent = agentById.get(syncOrder.get(k));
                 int agentIndex = k;
                 processed++;
                 Object body = bodies.get(agent.id());

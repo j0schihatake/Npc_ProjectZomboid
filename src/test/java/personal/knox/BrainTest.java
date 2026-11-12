@@ -137,6 +137,7 @@ public final class BrainTest {
         personal.knox.npc.own.OwnNpcTraversalGridTest.run();
         personal.knox.npc.own.OwnNpcCombatTest.run();
         personal.knox.npc.own.ZombieTargetPolicyTest.run();
+        personal.knox.npc.own.OwnNpcSyncOrderTest.run();
         personal.knox.npc.own.NpcAlertPolicyTest.run();
         personal.knox.npc.own.OwnNpcToolUseTest.run();
         personal.knox.npc.own.OwnNpcDismantleJobTest.run();
