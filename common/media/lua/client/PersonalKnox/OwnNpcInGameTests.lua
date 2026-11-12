@@ -544,6 +544,7 @@ function Tests.run(player)
         local id = "alife-move-test"
         api:alifeSquad("move-test", "patrol", 1, 100, 4, "TRAVEL", px + 1, py, pz, px + 6, py)
         if not api:ownAlifeMaterializeSquad(player, "move-test") then return false end
+        api:ownDebugBodySync()
         local before = api:ownBodyPosition(id)
         for i = 1, 10 do api:ownFollowPulse(player) end
         local after = api:ownBodyPosition(id)
