@@ -974,6 +974,30 @@ public final class PersonalKnoxAPI {
         } catch (Throwable ignored) { return -1f; }
     }
 
+    public String ownBodyPosition(String id) {
+        var body = ownBodies.body(id);
+        if (body == null) return "";
+        try {
+            return String.format(java.util.Locale.ROOT, "%.3f,%.3f,%.3f",
+                    ((Number) body.getClass().getMethod("getX").invoke(body)).doubleValue(),
+                    ((Number) body.getClass().getMethod("getY").invoke(body)).doubleValue(),
+                    ((Number) body.getClass().getMethod("getZ").invoke(body)).doubleValue());
+        } catch (Throwable ignored) { return ""; }
+    }
+
+    public boolean ownBodyMoving(String id) {
+        var body = ownBodies.body(id);
+        if (body == null) return false;
+        try {
+            Object value = body.getClass().getMethod("getVariableBoolean", String.class).invoke(body, "bMoving");
+            if (Boolean.TRUE.equals(value)) return true;
+        } catch (Throwable ignored) { }
+        try {
+            Object value = body.getClass().getMethod("isMoving").invoke(body);
+            return Boolean.TRUE.equals(value);
+        } catch (Throwable ignored) { return false; }
+    }
+
     public double ownBodyDistance(String id) {
         var body = ownBodies.body(id);
         var agent = ownLayer.agent(id);

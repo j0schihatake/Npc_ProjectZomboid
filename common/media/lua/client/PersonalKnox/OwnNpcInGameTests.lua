@@ -539,6 +539,19 @@ function Tests.run(player)
             .. " retained=" .. tostring(retained) .. " " .. tostring(summary))
         return materialized == true and retained == true
     end)
+    check("alife-moves", function()
+        local px, py, pz = player:getX(), player:getY(), player:getZ()
+        local id = "alife-move-test"
+        api:alifeSquad("move-test", "patrol", 1, 100, 4, "TRAVEL", px + 1, py, pz, px + 6, py)
+        if not api:ownAlifeMaterializeSquad(player, "move-test") then return false end
+        local before = api:ownBodyPosition(id)
+        for i = 1, 10 do api:ownFollowPulse(player) end
+        local after = api:ownBodyPosition(id)
+        local moving = api:ownBodyMoving(id)
+        print("[PersonalKnox][ingame-test][alife-moves] before=" .. tostring(before)
+            .. " after=" .. tostring(after) .. " moving=" .. tostring(moving))
+        return before ~= "" and after ~= "" and before ~= after and moving
+    end)
     check("alife-advanced", function()
         local result = api:ownAlifeAdvanced()
         return result ~= nil and string.find(result, "identity=", 1, true) ~= nil
