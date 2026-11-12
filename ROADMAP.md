@@ -93,9 +93,18 @@
   backup/restore, будущих версий и отсутствия записи в защищённые каталоги.
 - [ ] PK-RELEASE-EVIDENCE: журнал задач, коммитов, тестов, хешей, запусков,
   производительности и следующего пакета; разделять реализацию и приёмку.
-- [ ] PK-TEST-FIXTURES-20261112: check_own_npc_bridge, check_settings_db и
-  check_lua отстают от API (OnSave, dbPath, ownRuntimeTick). Восстановить
-  явные mock-контракты без ослабления проверок; ошибки не считать PASS.
+- [x] PK-TEST-FIXTURES-20261112: ЗАКРЫТО 12.11.2026 (коммит 2ded740).
+  RED воспроизведён: check_own_npc_bridge падал на Settings.chatterFrequency
+  (mock отставал от OwnNpc.lua API). Mock восстановлен до текущего контракта:
+  chatter 45 с доходит до api:ownSetAlertChatterFrequency, bodySpawnBudget,
+  zombieAttackOwnNpc, ownBase*/ownHasProfession/ownRestore*/own*Snapshot/
+  db*; ownRuntimeTick по-прежнему проверяет реальный этаж игрока и бюджеты.
+  GREEN: check_own_npc_bridge PASS, check_lua PASS (syntax, confirmation,
+  dispatch, membership recheck, error cleanup, rejection cooldown, menu
+  registration), check_settings_db PASS (SQLite values override option
+  defaults), все под build/check-venv (lupa). Полная сборка tools/build.py —
+  все Java-тесты PASS, JAR собран. Ослабления проверок нет: новые вызовы
+  проверяются на границе, прежние assertion сохранены.
 
 Первый запуск отказал: Restart refused: the live game is not exclusively this
 launcher-owned dev instance. После штатного закрытия пользователем точная команда
