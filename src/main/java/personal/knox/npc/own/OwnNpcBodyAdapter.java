@@ -35,6 +35,7 @@ public final class OwnNpcBodyAdapter {
     private int moveSkip;
     private int syncBudgetMs = 8;
     private int syncCursor;
+    private long lastZombieAggro;
     private boolean preferRussianNames = false;
     private final Map<String, DismantleTask> dismantles = new HashMap<>();
     private record DismantleTask(OwnNpcDismantleJob job, Object object, double x, double y) { }
@@ -1094,6 +1095,43 @@ public final class OwnNpcBodyAdapter {
             }
         } catch (Throwable ignored) { }
         return best;
+    }
+
+    /** Runs once per NPC runtime cycle, not once per zombie frame from Lua. */
+    public int retargetZombies(boolean enabled) {
+        if (!enabled) return 0;
+        long now = System.currentTimeMillis();
+        if (now - lastZombieAggro < 500L) return 0;
+        lastZombieAggro = now;
+        int changed = 0;
+        try {
+            Object cell = currentCell();
+            double[] player = playerPosition();
+            if (cell == null || player == null || bodies.isEmpty()) return 0;
+            Object playerBody = Class.forName("zombie.characters.IsoPlayer").getMethod("getInstance").invoke(null);
+            for (var entry : zombieSnapshotNear(cell, player[0], player[1], 40)) {
+                Object zombie = entry[0];
+                double zx = (double) entry[1], zy = (double) entry[2];
+                double zz = ((Number) zombie.getClass().getMethod("getZ").invoke(zombie)).doubleValue();
+                Object target = zombie.getClass().getMethod("getTarget").invoke(zombie);
+                Object candidate = nearestBody(zx, zy, zz, 12);
+                double ownDistance = candidate == null ? 1_000_000_000d : Math.hypot(
+                        ((Number) candidate.getClass().getMethod("getX").invoke(candidate)).doubleValue() - zx,
+                        ((Number) candidate.getClass().getMethod("getY").invoke(candidate)).doubleValue() - zy);
+                double playerDistance = Math.hypot(player[0] - zx, player[1] - zy);
+                boolean currentOwn = !bodyId(target).isEmpty();
+                boolean currentOther = target != null && target != playerBody && !currentOwn;
+                var choice = ZombieTargetPolicy.choose(currentOwn, currentOther, playerDistance, ownDistance, 12, 16);
+                if (choice != ZombieTargetPolicy.Choice.OWN_NPC || candidate == target) continue;
+                zombie.getClass().getMethod("setTarget", Class.forName("zombie.iso.IsoMovingObject")).invoke(zombie, candidate);
+                zombie.getClass().getMethod("pathToCharacter", Class.forName("zombie.characters.IsoGameCharacter")).invoke(zombie, candidate);
+                changed++;
+            }
+        } catch (Throwable error) {
+            System.out.println("[PersonalKnox][zombie-aggro] error=" + error.getClass().getSimpleName());
+        }
+        if (changed > 0) System.out.println("[PersonalKnox][zombie-aggro] retargeted=" + changed);
+        return changed;
     }
 
     public String identitySummary(String id) {

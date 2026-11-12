@@ -486,8 +486,6 @@ local Keybinds = require "PersonalKnox/Keybinds"
 Keybinds.install()
 local ZombiePath = require "PersonalKnox/ZombiePath"
 ZombiePath.install()
-local ZombieAggro = require "PersonalKnox/ZombieAggro"
-ZombieAggro.install()
 OwnNpcDebug.install()
 TextFix.install()
 Events.OnGameStart.Add(function()

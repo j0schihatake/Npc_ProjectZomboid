@@ -595,6 +595,11 @@ public final class PersonalKnoxAPI {
 
 
     public String ownRuntimeTick(Object player, int members, int bodyLimit, int moveBudget, double radius) {
+        return ownRuntimeTick(player, members, bodyLimit, moveBudget, radius, true);
+    }
+
+    public String ownRuntimeTick(Object player, int members, int bodyLimit, int moveBudget, double radius,
+                                 boolean zombieAggroEnabled) {
         if (player == null) return "no-player";
         try {
             double px = ((Number) player.getClass().getMethod("getX").invoke(player)).doubleValue();
@@ -613,6 +618,7 @@ public final class PersonalKnoxAPI {
             ownTick(elapsedHours, 32);
             ownBodies.setMoveBudget(Math.max(1, Math.min(64, moveBudget)));
             int bodies = ownBodies.syncBudgeted(ownLayer);
+            ownBodies.retargetZombies(zombieAggroEnabled);
             return "active=" + ownLayer.count() + " bodies=" + bodies;
         } catch (ReflectiveOperationException error) {
             return "player-probe-failed=" + error.getClass().getSimpleName();
@@ -622,6 +628,7 @@ public final class PersonalKnoxAPI {
     public int ownBodiesSync() { return ownBodies.sync(ownLayer); }
     public void ownSetMoveBudget(int value) { ownBodies.setMoveBudget(value); }
     public void ownSetSyncBudget(int value) { ownBodies.setSyncBudgetMs(value); }
+    public int ownRetargetZombies(boolean enabled) { return ownBodies.retargetZombies(enabled); }
     public void ownSetIdentityRussianFirst(boolean value) { ownBodies.setPreferRussianNames(value); }
     public double ownCombatDamage(int weaponLevel, int skill, int condition, int conditionMax, boolean ranged) {
         return personal.knox.npc.own.OwnNpcCombat.damage(weaponLevel, skill, condition, conditionMax, ranged);
@@ -732,6 +739,15 @@ public final class PersonalKnoxAPI {
     }
 
     public double ownDebugZombieHealth() { return zombieHealth(); }
+
+    public String ownDebugZombieTarget(String id) {
+        if (debugZombie == null) return "no-zombie";
+        String result = zombieRetarget(debugZombie);
+        try {
+            Object target = debugZombie.getClass().getMethod("getTarget").invoke(debugZombie);
+            return result + " target=" + ownBodies.bodyId(target) + " expected=" + id;
+        } catch (Throwable error) { return "target-probe-failed=" + error.getClass().getSimpleName(); }
+    }
 
     public int ownDebugKillZombie() {
         if (debugZombie == null) return 0;

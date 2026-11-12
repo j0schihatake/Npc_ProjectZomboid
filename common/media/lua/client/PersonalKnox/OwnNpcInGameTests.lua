@@ -106,6 +106,14 @@ function Tests.run(player)
     check("damage-broken", function() return api:ownCombatDamage(1, 0, 0, 10, false) == 5 end)
     check("damage-ranged", function() return api:ownCombatDamage(5, 5, 10, 10, true) == 30 end)
     check("factions", function() return api:alifeOutposts() >= 1 end)
+    check("zombie-target", function()
+        local spawned = api:ownDebugZombie(id)
+        if string.find(spawned, "health=", 1, true) == nil then return false end
+        local target = api:ownDebugZombieTarget(id)
+        local ok = string.find(target, "target=" .. id, 1, true) ~= nil
+        api:ownDebugZombieClear()
+        return ok
+    end)
     check("combat", function()
         local spawned = api:ownDebugZombie(id)
         if string.find(spawned, "health=", 1, true) == nil then print("[PersonalKnox][ingame-test][combat] spawn="..tostring(spawned)) return false end
