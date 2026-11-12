@@ -15,6 +15,13 @@ public final class OwnNpcPathRequestsTest {
         gate.remove("a");
         assert gate.request("a", 13, 10, 1, 1_500_000_003L) : "Recreated NPC has no stale cooldown";
         assert gate.request("a", 13, 10, 1, 0) : "Clock reset must recover";
+        assert gate.requestWaypoint("w", 10, 10, 1, 0, 0, 0);
+        assert !gate.requestWaypoint("w", 10.1, 10.1, 1.1, 0, 0, 1)
+                : "Leader drift and the same waypoint must not restart movement";
+        assert gate.requestWaypoint("w", 10.1, 10.1, 2, 0, 0, 2)
+                : "A reached waypoint must advance even while the final goal drifts";
+        gate.removeWaypoint("w");
+        assert gate.requestWaypoint("w", 10, 10, 2, 0, 0, 3);
         System.out.println("Path request tests passed: independent NPCs, drift, expiry, floor, invalid and cleanup.");
     }
 }

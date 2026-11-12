@@ -204,6 +204,7 @@ public final class OwnNpcBodyAdapter {
     private void removeBody(String id) {
         Object body = bodies.remove(id);
         pathRequests.remove(id);
+        pathRequests.removeWaypoint(id);
         pinnedBodies.remove(id);
         pathCache.remove(id);
         pendingSetups.remove(id);
@@ -1821,7 +1822,7 @@ public final class OwnNpcBodyAdapter {
     }
 
     private void move(String id, Object body, double x, double y, double z, double tx, double ty, double targetZ) {
-        double sx = x, sy = y;
+        double sx = tx, sy = ty;
         double bx = 0, by = 0;
         try {
             Object cell = currentCell();
@@ -1839,7 +1840,7 @@ public final class OwnNpcBodyAdapter {
                     }
                 }
             }
-            if (!passable(cell, bx, by, z, x, y)) {
+            if (!passable(cell, bx, by, z, tx, ty)) {
                 var step = pathStep(id, cell, bx, by, z, tx, ty);
                 if (step != null) {
                     sx = step[0];
@@ -1861,12 +1862,12 @@ public final class OwnNpcBodyAdapter {
             z = targetZ;
             pathCache.remove(id);
         }
-        double dx = tx - bx;
-        double dy = ty - by;
+        double dx = sx - bx;
+        double dy = sy - by;
         if (Math.hypot(dx, dy) > 0.6) {
-            if (pathRequests.request(id, tx, ty, targetZ, System.nanoTime())) {
+            if (pathRequests.requestWaypoint(id, tx, ty, sx, sy, targetZ, System.nanoTime())) {
                 try { body.getClass().getMethod("pathToLocationF", float.class, float.class, float.class)
-                        .invoke(body, (float) tx, (float) ty, (float) targetZ); }
+                        .invoke(body, (float) sx, (float) sy, (float) targetZ); }
                 catch (Throwable ignored) { }
             }
             invoke(body, "setDirectionAngle", new Class<?>[]{float.class}, (float) Math.toDegrees(Math.atan2(dy, dx)));
@@ -1879,7 +1880,7 @@ public final class OwnNpcBodyAdapter {
 
     private double[] pathStep(String id, Object cell, double bx, double by, double z, double tx, double ty) {
         var cached = pathCache.get(id);
-        if (cached != null && (cached.tx() != tx || cached.ty() != ty)) {
+        if (cached != null && Math.hypot(cached.tx() - tx, cached.ty() - ty) >= 1.5) {
             pathCache.remove(id);
             cached = null;
         }
@@ -1908,8 +1909,14 @@ public final class OwnNpcBodyAdapter {
             } catch (Throwable ignored) { }
         }
         if (cached != null && cached.index() < cached.points().size()) {
-            var point = cached.points().get(cached.index());
-            pathCache.put(id, new PathState(cached.tx(), cached.ty(), cached.points(), cached.index() + 1));
+            int index = cached.index();
+            var point = cached.points().get(index);
+            if (Math.hypot(point.x() - bx, point.y() - by) < 0.45) {
+                index++;
+                if (index >= cached.points().size()) return null;
+                point = cached.points().get(index);
+                pathCache.put(id, new PathState(cached.tx(), cached.ty(), cached.points(), index));
+            }
             return new double[]{point.x(), point.y()};
         }
         return null;
