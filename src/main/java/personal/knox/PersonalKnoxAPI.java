@@ -25,6 +25,8 @@ public final class PersonalKnoxAPI {
     private final personal.knox.npc.own.OwnNpcLayer ownLayer = new personal.knox.npc.own.OwnNpcLayer();
     private final personal.knox.npc.own.OwnNpcBodyAdapter ownBodies = new personal.knox.npc.own.OwnNpcBodyAdapter();
     private final personal.knox.npc.own.OwnNpcGameClock ownGameClock = new personal.knox.npc.own.OwnNpcGameClock();
+    private double lastFollowPulseX = Double.NaN;
+    private double lastFollowPulseY = Double.NaN;
     private final personal.knox.npc.ZombiePathPolicy zombiePath = new personal.knox.npc.ZombiePathPolicy();
     private final personal.knox.db.ModDatabase database = personal.knox.db.ModDatabase.getInstance();
 
@@ -273,7 +275,19 @@ public final class PersonalKnoxAPI {
             double z = ((Number) player.getClass().getMethod("getZ").invoke(player)).doubleValue();
             ownLayer.followTarget(x, y, z);
             ownLayer.refreshFollowTargets();
-            return ownBodies.pulseStartingFollowers(ownLayer);
+            int moved = ownBodies.pulseStartingFollowers(ownLayer);
+            if (!Double.isFinite(lastFollowPulseX) || Math.hypot(x - lastFollowPulseX, y - lastFollowPulseY) >= 1.0) {
+                lastFollowPulseX = x;
+                lastFollowPulseY = y;
+                var first = ownLayer.agents().stream().filter(agent -> agent.id().startsWith("debug#")).findFirst();
+                if (first.isPresent()) {
+                    var agent = first.get();
+                    System.out.println("[PersonalKnox][follow-pulse] player=" + String.format(java.util.Locale.ROOT, "%.1f,%.1f,%.0f", x, y, z)
+                            + " target=" + String.format(java.util.Locale.ROOT, "%.1f,%.1f", agent.targetX(), agent.targetY())
+                            + " bodies=" + moved);
+                }
+            }
+            return moved;
         } catch (ReflectiveOperationException ignored) {
             return 0;
         }

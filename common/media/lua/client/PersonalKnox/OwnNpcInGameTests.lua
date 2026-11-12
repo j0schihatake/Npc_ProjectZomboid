@@ -533,8 +533,11 @@ function Tests.run(player)
         local tx, ty = px + 6, py + 2
         api:alifeSquad("ingame-route", "patrol", 2, 100, 4, "TRAVEL", px + 1, py, pz, tx, ty)
         local materialized = api:ownAlifeMaterializeSquad(player, "ingame-route")
-        return materialized == true
-            and api:ownAlifeRouteRetained("alife-ingame-route", tx, ty) == true
+        local retained = api:ownAlifeRouteRetained("alife-ingame-route", tx, ty)
+        local summary = api:ownSummary("alife-ingame-route")
+        print("[PersonalKnox][ingame-test][alife-bodies] materialized=" .. tostring(materialized)
+            .. " retained=" .. tostring(retained) .. " " .. tostring(summary))
+        return materialized == true and retained == true
     end)
     check("alife-advanced", function()
         local result = api:ownAlifeAdvanced()
