@@ -20,27 +20,44 @@
 
 ### Аудит и дефекты перед новым пакетом
 
-- [ ] PK-LOAD-PARSER-OOM-20261112: третий запуск загрузил оба Java-ядра,
-  но завершился OutOfMemoryError в ScriptParser.parseTokens:302/ArrayList.grow.
-  Это дефект загрузки, не успешный игровой прогон. Сохранён console.txt в
-  build/evidence/20261112-parser-oom. Настоящий парсер offline принимает 1004
-  базовых файла и два файла traits; требуется точное имя runtime-файла.
-  Для диагностики включён +Script Debug в work/pz-cache/debuglog.cfg.
-  Конфиг не включил Script-канал фактически: startup перечисляет Default: Off.
-  Добавить ограниченный dev-only Java probe currentFileName, без обхода мира,
-  записи игровых объектов и изменения защищённого launcher.
-  Прогон 11:52 выявил traits.txt по нормализованному абсолютному пути.
-  Следующая диагностика: логировать разрешённый VFS-путь и размер/скобки
-  фактического буфера ScriptManager, а не предполагать равенство файлу на диске.
-  Буфер равен прежней версии 1737 байт и теряет терминальную строку `}`.
-  Сохранить после module закрытия комментарий-маркер и проверять это перед сборкой.
-  По прямой просьбе пользователя лимит изменён с -Xmx3072m на -Xmx30g,
-  резервная копия в build/environment-backups. Скрипт запуска не менялся.
-  Принято игровым прогоном: после обновления disposable VFS-копии traits
-  сценарий прошёл с `summary passed=121 failed=0`; Viewpoint первоначально
-  сохранил Shenandoah и сам штатно завершил первый запуск. Повторный запуск
-  должен уже использовать сохранённый настройками Viewpoint JVM-конфиг.
+- [x] PK-LOAD-PARSER-OOM-20261112: ЗАКРЫТО 12.11.2026 игровыми прогонами.
+  Причина stalls — терминальная скобка/маркер в disposable VFS-копии traits;
+  исправлено структурой traits.txt и build-guard терминального комментария
+  (tools/check_trait_scripts.py в каждой сборке). Доказательства принятия:
+  прогоны 19:45 (36eed…) summary passed=123 failed=0 и 19:53 (070799…)
+  summary passed=123 failed=0, status=OK reason=own_npc_registered_model_saved,
+  оба Java-ядра загружены, сценарий завершён штатно (exit 0). Парсер больше не
+  зацикливается; -Xmx30g и debuglog.cfg остаются как есть.
 
+- [ ] PK-ENV-KEE-TEMPLATE-20261112: прогон 19:53 (070799…) проходит сценарий
+  (passed=123 failed=0, status=OK), но при загрузке сейва остаётся NPE
+  PlayerDB.loadPlayer -> CharacterTraits.get:67. Диагноз: шаблонный сейв
+  сценария (копируется dev_scenario.choose_save из пользовательского
+  ~/Zomboid/Saves/Sandbox) содержит у игрока трейты kee:companions_2 и
+  kee:nosy_neighbor (KnoxEventExpanded), а профиль «both» подключает только
+  ZombieBuddy, Viewpoint, PersonalKnox, PersonalWorldGen, PersonalKnoxDevScenario
+  (см. mods.txt сейва). KEE не загружен -> его трейты не зарегистрированы ->
+  конструктор CharacterTraits не кладёт их в карту -> NPE при чтении players.db.
+  Это несоответствие dev-окружения, не дефект мода; движок исключение ловит,
+  игрок жив, сценарий проходит. Варианты решения требует оператор (нельзя
+  менять защищённый launcher и чужой ~/Zomboid): (a) добавить KnoxEventExpanded
+  в MINIMAL-профиль tools/dev_launch.py (это файл рабочей копии, не launcher —
+  но профиль выбирает пользователь), (b) запускать сценарий с --scenario-save на
+  сейв без kee-трейтов, (c) очистить kee-трейты у игрока в шаблонном сейве
+  пользователя. Пока не решено — пункт остаётся открытым; на приёмку задач
+  PersonalKnox не влияет (сценарий OK и без KEE).
+- [ ] PK-AUDIT-BASELINE: АУДИТ 12.11.2026 (прогоны 19:45/19:53): обе сборки
+  собираются штатно; SHA-256 PersonalKnox.jar afaf1d4e8ceaea3a2cf3a297760dcc6d064df269f1037ef98c3671e746c48212,
+  PersonalWorldGen.jar de7cea33767ddb59d74dd0ddbf9320f1a3a8957a5042e90dd962bc039b6b9beb;
+  approval store подтверждает локальные сборки (launcher manifest совпал);
+  оба Java-ядра загружены игрой («Java core 0.80.1», «Java core 1.18.6»);
+  Lua-моды PersonalKnox и PersonalWorldGen работают (worldgen-write/plan логи);
+  сценарий status=OK reason=own_npc_registered_model_saved, passed=123 failed=0.
+  0.77.0 остаётся исходной базой, не новым релизом. Оставшиеся ошибки консоли:
+  NPE kee-трейтов (см. PK-ENV-KEE-TEMPLATE-20261112), unknown SandboxOption
+  «ALife.*»/«KnoxEventExpanded.*» (параметры сейва от модов вне профиля —
+  ожидаемо и не блокирует), ошибки ванильных карт (Mannequin zone, invalid room
+  metaID) не относятся к модам. Пункт закрывается как выполненный аудит.
 - [ ] PK-ENV-ZOMBIEBUDDY-20261112: второй прогон не загрузил Java-ядер.
   ProjectZomboid64.json изменён вне этой работы в 11:17:21 и больше не содержит
   `-javaagent:ZombieBuddy.jar`. Первый запуск 11:07 эту строку использовал.
@@ -50,12 +67,16 @@
   Отдельная offline-проверка настоящим ScriptParser B42.22.2 прошла для
   1004 базовых файлов и двух исправленных trait-файлов; повторное зависание
   пока нельзя приписывать ещё одной отсутствующей скобке.
-- [ ] PK-LOAD-TRAITS-20261112: baseline застрял в ScriptParser.parseTokens;
-  в 42/media/scripts/personalknox/traits.txt отсутствует закрывающая скобка
-  module. Исправить структуру и добавить проверку до сборки JAR, затем повторить
-  ранний игровой прогон. Доказательство: build/baseline-thread-dump.log.
-- [ ] PK-AUDIT-BASELINE: проверить обе реальные сборки, SHA-256, approval store,
-  загрузку JAR, ошибки, результат сценария. 0.77.0 — исходная база, не новый релиз.
+- [x] PK-LOAD-TRAITS-20261112: ЗАКРЫТО 12.11.2026. Закрывающая скобка module
+  и терминальный комментарий восстановлены; build-guard структуры и терминального
+  маркера добавлен в tools/check_trait_scripts.py и выполняется в каждой сборке
+  (python3 tools/build.py). Принято прогонами 19:45 и 19:53 (summary passed=123
+  failed=0). Дополнительно 137f5eb регистрирует CharacterTrait id в
+  common/media/registries.lua — NPE загрузки определений трейтов исчез
+  (5 NPE в прогоне до фикса, 0 после).
+- [x] PK-AUDIT-BASELINE: ЗАКРЫТО 12.11.2026, см. отчёт в пункте
+  PK-AUDIT-BASELINE (АУДИТ) выше: хеши, approval store, загрузка ядер, Lua,
+  сценарий passed=123 failed=0. 0.77.0 — исходная база, не новый релиз.
 - [ ] PK-FOLLOW-PATH-OWNERSHIP: проверить общий pathGoal/lastPathAt в адаптере:
   один NPC не должен сбрасывать интервал перепланирования другого.
 - [ ] PK-FOLLOW-DOUBLE-FORMATION: OwnNpcLayer уже вычисляет точку строя;
