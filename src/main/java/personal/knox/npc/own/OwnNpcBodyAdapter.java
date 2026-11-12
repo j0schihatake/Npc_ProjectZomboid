@@ -21,6 +21,7 @@ public final class OwnNpcBodyAdapter {
     private final Map<String, double[]> lastAim = new HashMap<>();
     private final Map<String, String> holstered = new HashMap<>();
     private final Map<String, String> pendingEquipment = new HashMap<>();
+    private final Map<String, SetupTask> pendingSetups = new HashMap<>();
     private final Map<String, String> lastWeapon = new HashMap<>();
     private volatile String startingWeapon = "melee";
     private final OwnNpcPathRequests pathRequests = new OwnNpcPathRequests();
@@ -43,6 +44,7 @@ public final class OwnNpcBodyAdapter {
     private boolean preferRussianNames = false;
     private final Map<String, DismantleTask> dismantles = new HashMap<>();
     private record DismantleTask(OwnNpcDismantleJob job, Object object, double x, double y) { }
+    private record SetupTask(Object descriptor, String faction) { }
 
     public int sync(OwnNpcLayer layer) { return syncInternal(layer, false); }
     public int syncBudgeted(OwnNpcLayer layer) { return syncInternal(layer, true); }
@@ -56,6 +58,7 @@ public final class OwnNpcBodyAdapter {
         try {
             Object cell = currentCell();
             if (cell == null) return 0;
+            finishPendingSetups(1);
             var seen = new HashSet<String>();
             double[] playerPos = playerPosition();
             var zombies = playerPos == null ? zombieSnapshot(cell)
@@ -203,6 +206,7 @@ public final class OwnNpcBodyAdapter {
         pathRequests.remove(id);
         pinnedBodies.remove(id);
         pathCache.remove(id);
+        pendingSetups.remove(id);
         dismantles.remove(id);
         if (body == null) return;
         call(body, "removeFromWorld");
@@ -1313,15 +1317,53 @@ public final class OwnNpcBodyAdapter {
         } catch (Throwable ignored) { }
         invoke(body, "setBlockMovement", new Class<?>[]{boolean.class}, false);
         invoke(body, "setUsername", new Class<?>[]{String.class}, identity.displayName());
-        applySkills(body, identity);
+        // Equipment and cosmetics are completed on later bounded ticks for normal bodies.
+        // Command-created/pinned NPCs keep the synchronous path below for immediate control.
         try {
-            try {
+            body.getClass().getMethod("setCurrentSquare",squareClass).invoke(body,square);
+            // A non-null current square does not mean membership in the simulation.
+            // IsoCell queues additions safely when its object list is being updated.
+            cell.getClass().getMethod("addMovingObject",Class.forName("zombie.iso.IsoMovingObject")).invoke(cell,body);
+            @SuppressWarnings("unchecked")
+            var moving=(java.util.Collection<Object>)square.getClass().getMethod("getMovingObjects").invoke(square);
+            if(!moving.contains(body)) moving.add(body);
+            invoke(body,"setSceneCulled",new Class<?>[]{boolean.class},false);
+            Class<?> models=Class.forName("zombie.core.skinnedmodel.ModelManager");
+            models.getMethod("Add",Class.forName("zombie.characters.IsoGameCharacter"))
+                    .invoke(models.getField("instance").get(null),body);
+        } catch(Exception failure) {
+            call(body,"removeFromWorld");call(body,"removeFromSquare");
+            throw failure;
+        }
+        pendingSetups.put(id, new SetupTask(desc, faction));
+        if (pinnedBodies.contains(id)) finishSetup(id, body, pendingSetups.remove(id));
+        System.out.println("[PersonalKnox] Own body " + id + " at "
+                + String.format(java.util.Locale.ROOT, "%.1f,%.1f,%.1f", (double) x, (double) y, (double) z));
+        return body;
+    }
+
+    private void finishPendingSetups(int limit) {
+        int done = 0;
+        for (var id : new java.util.ArrayList<>(pendingSetups.keySet())) {
+            if (done >= limit) break;
+            Object body = bodies.get(id);
+            SetupTask task = pendingSetups.remove(id);
+            if (body != null && task != null) finishSetup(id, body, task);
+            done++;
+        }
+    }
+
+    private void finishSetup(String id, Object body, SetupTask task) {
+        var identity = identities.get(id);
+        if (identity != null) applySkills(body, identity);
+        try {
             Object inventory = body.getClass().getMethod("getInventory").invoke(body);
             inventory.getClass().getMethod("AddItem", String.class).invoke(inventory, "Base.Hammer");
             inventory.getClass().getMethod("AddItem", String.class).invoke(inventory, "Base.Screwdriver");
             inventory.getClass().getMethod("AddItem", String.class).invoke(inventory, "Base.Saw");
-            boolean factionUnit = faction != null && !faction.isBlank() && !"own".equalsIgnoreCase(faction);
-            var kit = OwnNpcFactionKit.kit(faction, factionRangedChance, factionMeleeChance,
+            boolean factionUnit = task.faction() != null && !task.faction().isBlank()
+                    && !"own".equalsIgnoreCase(task.faction());
+            var kit = OwnNpcFactionKit.kit(task.faction(), factionRangedChance, factionMeleeChance,
                     java.util.concurrent.ThreadLocalRandom.current().nextInt(100));
             String remembered = lastWeapon.get(id);
             String weapon = remembered != null ? remembered : factionUnit ? kit.weapon() : switch (startingWeapon) {
@@ -1341,35 +1383,16 @@ public final class OwnNpcBodyAdapter {
                     try { item.getClass().getMethod("setCurrentAmmoCount", int.class).invoke(item, 12); }
                     catch (Throwable ignored) { }
                 }
-                System.out.println("[PersonalKnox] Own body starting weapon " + weapon);
             }
             attachWeaponSlots(body, inventory);
-            System.out.println("[PersonalKnox] Own body starting tools added");
         } catch (Throwable ignored) { }
         if (!matchPlayerClothes || !dressLikePlayer(body)) {
-            dress(body, desc, id);
+            dress(body, task.descriptor(), id);
             wear(body);
-        }
-            body.getClass().getMethod("setCurrentSquare",squareClass).invoke(body,square);
-            // A non-null current square does not mean membership in the simulation.
-            // IsoCell queues additions safely when its object list is being updated.
-            cell.getClass().getMethod("addMovingObject",Class.forName("zombie.iso.IsoMovingObject")).invoke(cell,body);
-            @SuppressWarnings("unchecked")
-            var moving=(java.util.Collection<Object>)square.getClass().getMethod("getMovingObjects").invoke(square);
-            if(!moving.contains(body)) moving.add(body);
-            invoke(body,"setSceneCulled",new Class<?>[]{boolean.class},false);
-            Class<?> models=Class.forName("zombie.core.skinnedmodel.ModelManager");
-            models.getMethod("Add",Class.forName("zombie.characters.IsoGameCharacter"))
-                    .invoke(models.getField("instance").get(null),body);
-        } catch(Exception failure) {
-            call(body,"removeFromWorld");call(body,"removeFromSquare");
-            throw failure;
         }
         String pending = pendingEquipment.remove(id);
         if (pending != null) applyEquipment(body, pending);
-        System.out.println("[PersonalKnox] Own body " + id + " at "
-                + String.format(java.util.Locale.ROOT, "%.1f,%.1f,%.1f", (double) x, (double) y, (double) z));
-        return body;
+        System.out.println("[PersonalKnox][body-setup] id=" + id);
     }
 
     private static void wear(Object body) {
