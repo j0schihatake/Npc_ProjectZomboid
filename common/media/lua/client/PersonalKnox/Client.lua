@@ -256,8 +256,8 @@ local function onContext(playerIndex, context, worldObjects, test)
     local lookedOwn = false
     for _, obj in ipairs(worldObjects or {}) do
         if instanceof(obj, "IsoPlayer") then
-            local okName, name = pcall(function() return obj:getUsername() end)
-            if okName and type(name) == "string" and name:sub(1, 3) == "PK-" then
+            local okId, npcId = pcall(function() return apiRef:ownBodyId(obj) end)
+            if okId and type(npcId) == "string" and npcId ~= "" then
                 lookedOwn = true
                 break
             end
@@ -339,10 +339,10 @@ local function onContext(playerIndex, context, worldObjects, test)
     local seenOwn = {}
     for _, obj in ipairs(worldObjects or {}) do
         if instanceof(obj, "IsoPlayer") then
-            local okName, name = pcall(function() return obj:getUsername() end)
-            if okName and type(name) == "string" and name:sub(1, 3) == "PK-" then
-                local npcId = name:sub(4)
-                if npcId ~= "" and not seenOwn[npcId] then
+            -- Own bodies carry identity names, not a PK- prefix (0abe97f);
+            -- the Java adapter is the single source of body ownership.
+            local okId, npcId = pcall(function() return apiRef:ownBodyId(obj) end)
+            if okId and type(npcId) == "string" and npcId ~= "" and not seenOwn[npcId] then
                     seenOwn[npcId] = true
                     local entry = context:addOption("Свой NPC: " .. npcId, nil, nil)
                     local sub = context:getNew(context)
