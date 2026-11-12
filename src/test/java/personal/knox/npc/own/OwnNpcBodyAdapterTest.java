@@ -12,6 +12,7 @@ public final class OwnNpcBodyAdapterTest {
         public void setDirectionAngle(float v){angle=v;}
         public void setMoving(boolean v){moving=v;}
         public void setAnimated(boolean v){}
+        public void setVariable(String key, boolean value){}
     }
     public static class EnginePlayer {
         final Object cell,desc; final int x,y,z;

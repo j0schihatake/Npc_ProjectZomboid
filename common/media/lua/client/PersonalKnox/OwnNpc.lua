@@ -75,7 +75,11 @@ local function tick()
             if value then api:alifeSetting(key, value) end
         end
     end
-    if now - lastAlife >= 10000 then
+    -- Starting companions are direct, player-owned bodies.  Do not materialise
+    -- unrelated A-Life squads beside them: it obscures the party and wastes the
+    -- active-body budget.  A-Life remains active on the global map.
+    local hasStartingCompanions = tostring(api:ownSnapshot()):find("debug#", 1, true) ~= nil
+    if not hasStartingCompanions and now - lastAlife >= 10000 then
         lastAlife = now
         local ok, count = pcall(function() return api:ownAlifeMaterialize(player, 4) end)
         if ok and count and count > 0 then print("[PersonalKnox][alife-bodies] " .. tostring(count)) end

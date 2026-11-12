@@ -2040,10 +2040,16 @@ public final class OwnNpcBodyAdapter {
             try { body.getClass().getMethod("MoveForward", float.class, float.class, float.class, float.class)
                     .invoke(body, 0.45f, (float) dx, (float) dy, 0f); }
             catch (Throwable ignored) { }
+            // setMoving is only a character flag.  B42's advanced animation graph
+            // selects the locomotion blend from bMoving, so an NPC IsoPlayer can
+            // otherwise slide while its next position is updated correctly.
+            invoke(body, "setVariable", new Class<?>[]{String.class, boolean.class}, "bMoving", true);
+            invoke(body, "setVariable", new Class<?>[]{String.class, boolean.class}, "bPathfind", false);
             invoke(body, "setDirectionAngle", new Class<?>[]{float.class}, (float) Math.toDegrees(Math.atan2(dy, dx)));
             invoke(body, "setMoving", new Class<?>[]{boolean.class}, true);
             invoke(body, "setAnimated", new Class<?>[]{boolean.class}, true);
         } else {
+            invoke(body, "setVariable", new Class<?>[]{String.class, boolean.class}, "bMoving", false);
             invoke(body, "setMoving", new Class<?>[]{boolean.class}, false);
         }
     }

@@ -1071,7 +1071,17 @@ public final class PersonalKnoxAPI {
             int restored = ownRestore(agents);
             if (targetZ != null && !targetZ.isBlank()) ownTargetZRestore(targetZ);
             if (population != null && !population.isBlank()) ownPopulationRestore(population);
-            return "RESTORED:" + restored;
+            // Scenario and development saves can contain only materialised A-Life
+            // bodies.  They must not suppress the player-selected starting party.
+            // Restore the durable state first, then add the missing direct
+            // companions exactly once.
+            int desired = ownCompanionTraitCount(player);
+            if (desired == 0) desired = fallbackCount;
+            String started = "";
+            if (desired > 0 && !personal.knox.npc.own.OwnNpcRuntimePolicy.hasStartingCompanions(ownLayer.agents())) {
+                started = ownStartCompanions(player, desired);
+            }
+            return "RESTORED:" + restored + (started.isBlank() ? "" : ";STARTED:" + started);
         }
         return "STARTED:" + ownStartCompanions(player, fallbackCount);
     }
