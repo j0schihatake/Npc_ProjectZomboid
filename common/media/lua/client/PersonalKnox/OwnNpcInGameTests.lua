@@ -114,6 +114,21 @@ function Tests.run(player)
         api:ownDebugZombieClear()
         return ok
     end)
+    check("zombie-threat-response", function()
+        local spawned = api:ownDebugZombie(id)
+        if string.find(spawned, "health=", 1, true) == nil then return false end
+        local target = api:ownDebugZombieTarget(id)
+        local before = api:ownDebugZombieHealth()
+        local result = api:ownDebugZombieThreatTick()
+        local damaged = api:ownDebugZombieHealth() < before
+        api:ownDebugZombieClear()
+        local ok = string.find(target, "target=" .. id, 1, true) ~= nil
+            and string.find(result, "health=", 1, true) ~= nil and damaged
+        if not ok then print("[PersonalKnox][ingame-test][zombie-threat] target="..tostring(target)
+            .." before="..tostring(before).." result="..tostring(result)
+            .." after="..tostring(api:ownDebugZombieHealth())) end
+        return ok
+    end)
     check("combat", function()
         local spawned = api:ownDebugZombie(id)
         if string.find(spawned, "health=", 1, true) == nil then print("[PersonalKnox][ingame-test][combat] spawn="..tostring(spawned)) return false end

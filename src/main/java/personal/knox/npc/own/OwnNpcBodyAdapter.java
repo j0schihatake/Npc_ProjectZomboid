@@ -9,6 +9,7 @@ import java.util.Map;
 /** Java-side body adapter via reflection: no compile-time dependency on Java 25 game classes. */
 public final class OwnNpcBodyAdapter {
     private final Map<String, Object> bodies = new HashMap<>();
+    private final java.util.Set<String> pinnedBodies = new HashSet<>();
     private final Map<String, NpcIdentity> identities = new HashMap<>();
     private record PathState(double tx, double ty, java.util.List<OwnNpcPathfinder.Point> points, int index) { }
     private boolean unavailable;
@@ -62,7 +63,7 @@ public final class OwnNpcBodyAdapter {
             }
             var agents = layer.agents();
             var activeIds = OwnNpcBodySelection.select(agents,
-                    playerPos == null ? 0 : playerPos[0], playerPos == null ? 0 : playerPos[1], activeBodyLimit);
+                    playerPos == null ? 0 : playerPos[0], playerPos == null ? 0 : playerPos[1], activeBodyLimit, pinnedBodies);
             for (var id : new HashSet<>(bodies.keySet())) {
                 if (!activeIds.contains(id)) removeBody(id);
             }
@@ -200,6 +201,7 @@ public final class OwnNpcBodyAdapter {
     }
 
     public int count() { return bodies.size(); }
+    public void pinBody(String id) { if (id != null && !id.isBlank()) pinnedBodies.add(id); }
     public void setMoveBudget(int value) { moveBudget = Math.max(1, Math.min(64, value)); }
     public void setActiveBodyLimit(int value) { activeBodyLimit = Math.max(4, Math.min(64, value)); }
     public void setSyncBudgetMs(int value) { syncBudgetMs = Math.max(2, Math.min(50, value)); }
@@ -207,6 +209,7 @@ public final class OwnNpcBodyAdapter {
     private void removeBody(String id) {
         Object body = bodies.remove(id);
         pathRequests.remove(id);
+        pinnedBodies.remove(id);
         pathCache.remove(id);
         dismantles.remove(id);
         if (body == null) return;
@@ -1104,6 +1107,7 @@ public final class OwnNpcBodyAdapter {
         if (now - lastZombieAggro < 500L) return 0;
         lastZombieAggro = now;
         int changed = 0;
+        boolean ownNpcThreat = false;
         try {
             Object cell = currentCell();
             double[] player = playerPosition();
@@ -1122,16 +1126,29 @@ public final class OwnNpcBodyAdapter {
                 boolean currentOwn = !bodyId(target).isEmpty();
                 boolean currentOther = target != null && target != playerBody && !currentOwn;
                 var choice = ZombieTargetPolicy.choose(currentOwn, currentOther, playerDistance, ownDistance, 12, 16);
+                if (currentOwn && choice == ZombieTargetPolicy.Choice.KEEP) ownNpcThreat = true;
                 if (choice != ZombieTargetPolicy.Choice.OWN_NPC || candidate == target) continue;
                 zombie.getClass().getMethod("setTarget", Class.forName("zombie.iso.IsoMovingObject")).invoke(zombie, candidate);
                 zombie.getClass().getMethod("pathToCharacter", Class.forName("zombie.characters.IsoGameCharacter")).invoke(zombie, candidate);
                 changed++;
+                ownNpcThreat = true;
             }
         } catch (Throwable error) {
             System.out.println("[PersonalKnox][zombie-aggro] error=" + error.getClass().getSimpleName());
         }
+        if (ownNpcThreat) groupAlert = true;
         if (changed > 0) System.out.println("[PersonalKnox][zombie-aggro] retargeted=" + changed);
         return changed;
+    }
+
+    public boolean markZombieThreat(Object zombie) {
+        if (zombie == null) return false;
+        try {
+            Object target = zombie.getClass().getMethod("getTarget").invoke(zombie);
+            if (bodyId(target).isEmpty()) return false;
+            groupAlert = true;
+            return true;
+        } catch (Throwable ignored) { return false; }
     }
 
     public String identitySummary(String id) {

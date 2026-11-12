@@ -745,8 +745,16 @@ public final class PersonalKnoxAPI {
         String result = zombieRetarget(debugZombie);
         try {
             Object target = debugZombie.getClass().getMethod("getTarget").invoke(debugZombie);
+            ownBodies.markZombieThreat(debugZombie);
             return result + " target=" + ownBodies.bodyId(target) + " expected=" + id;
         } catch (Throwable error) { return "target-probe-failed=" + error.getClass().getSimpleName(); }
+    }
+
+    public String ownDebugZombieThreatTick() {
+        if (debugZombie == null) return "no-zombie";
+        ownBodies.retargetZombies(true);
+        ownBodies.sync(ownLayer);
+        return "health=" + zombieHealth();
     }
 
     public int ownDebugKillZombie() {
@@ -825,6 +833,7 @@ public final class PersonalKnoxAPI {
 
     public String ownDebugSpawn(double x, double y, double z) {
         var event = ownLayer.debugSpawn(x, y, z);
+        ownBodies.pinBody(event.agentId());
         ownLayer.order(event.agentId(), personal.knox.npc.own.OwnNpcOrder.FOLLOW, x + 3, y);
         ownLayer.followTarget(x, y);
         ownBodies.sync(ownLayer);

@@ -19,6 +19,8 @@ public final class OwnNpcBodySelectionTest {
                 : "Followers must stay materialized before ambient NPCs";
         assert OwnNpcBodySelection.select(agents, 0, 0, 3).contains("other-near")
                 : "Free slots select nearest ambient NPCs";
+        assert OwnNpcBodySelection.select(agents, 0, 0, 1, java.util.Set.of("far")).contains("far")
+                : "Explicitly pinned test or player-commanded bodies survive the cap";
         try { OwnNpcBodySelection.select(null, 0, 0, 1); throw new AssertionError("Null accepted"); }
         catch (IllegalArgumentException expected) { }
         System.out.println("Own-NPC body selection tests passed: cap, squad priority, distance and invalid input.");
