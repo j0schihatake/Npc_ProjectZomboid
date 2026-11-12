@@ -38,6 +38,7 @@ final class DevScriptLoadProbe {
                 String file = String.valueOf(type.getField("currentFileName").get(manager));
                 if (!"null".equals(file) && !file.isBlank() && !file.equals(last)) {
                     System.out.println("[PersonalKnox][load-probe] currentFile=" + file);
+                    inspectInput(type, manager, file);
                     last = file;
                 }
             }
@@ -45,6 +46,29 @@ final class DevScriptLoadProbe {
             Thread.currentThread().interrupt();
         } catch (ReflectiveOperationException | RuntimeException error) {
             System.out.println("[PersonalKnox][load-probe] stopped: " + error.getClass().getSimpleName());
+        }
+    }
+
+    private static void inspectInput(Class<?> type, Object manager, String file) {
+        try {
+            Class<?> fsType = Class.forName("zombie.ZomboidFileSystem");
+            Object fs = fsType.getField("instance").get(null);
+            String resolved = String.valueOf(fsType.getMethod("getString", String.class).invoke(fs, file));
+            System.out.println("[PersonalKnox][load-probe] resolvedFile=" + resolved);
+            var field = type.getDeclaredField("buf");
+            field.setAccessible(true);
+            String input = String.valueOf(field.get(manager));
+            int opened = 0, closed = 0;
+            for (int i = 0; i < input.length(); i++) {
+                if (input.charAt(i) == '{') opened++;
+                if (input.charAt(i) == '}') closed++;
+            }
+            String prefix = input.substring(0, Math.min(100, input.length())).replace('\n', ' ');
+            String suffix = input.substring(Math.max(0, input.length() - 100)).replace('\n', ' ');
+            System.out.println("[PersonalKnox][load-probe] input length=" + input.length()
+                    + " braces=" + opened + "/" + closed + " prefix=" + prefix + " suffix=" + suffix);
+        } catch (ReflectiveOperationException | RuntimeException error) {
+            System.out.println("[PersonalKnox][load-probe] input unavailable: " + error.getClass().getSimpleName());
         }
     }
 
