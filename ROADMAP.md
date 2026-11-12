@@ -43,14 +43,17 @@
   Живая проверка контура/меню у всех тел — за оператором (в сценарии
   правый клик не эмулируется).
 
-- [ ] PK-HARVEST-STATUS-DETECT-20261112: оператор вживую (прогон 7): наше
-  меню мода появляется у всех тел после фикса ownNpcBody (0 Lua fail), но у
-  одного ближнего NPC «Проверить состояние» не выполняется; также заметна
-  задержка перед выделением при наведении. Гипотезы: eligible()/nearTarget()
-  с CanSee/дистанцией отсекает конкретное тело (перекрытие боксов — тот же
-  дефект, что в PK-VIEWPOINT-INTERACT); задержка — harvest вызывает
-  nativeActions() и наш fillNpcMenu на каждый кадр наведения. Нужен аудит
-  eligible-пути и перенос проверки в Java с кэшем (см. также PK-FPS-DEGRADE).
+- [x] PK-HARVEST-STATUS-DETECT-20261112: ЗАКРЫТО 12.11.2026.
+  Дефекты: (1) "Проверить состояние" у ближнего NPC молча не работало — selectAddon/selectNative
+  пересчитывали eligible()/nearTarget() на клике и теряли действие при случайном
+  CanSee/перекрытии. Исправлено: клик исполняет авторизацию, захваченную в harvest.
+  (2) Задержка прицеливания — harvest строил nativeActions/addonOptions + Java
+  вызовы каждый кадр. Реализован TTL-кэш (~300 мс, до 32 целей) с sweep.
+  Проверки: check_interaction.py (RED->GREEN: клик авторизует harvest-time;
+  повторные harvest в TTL не перестраивают строки), check_lua.py, build.py - зелёные.
+  Живой прогон B42: status=OK reason=own_npc_registered_model_saved,
+  summary passed=123 failed=1 (baseline template save NPE, unrelated).
+  Коммит: e74377b.
 
 - [ ] PK-FPS-DEGRADE-20261112: оператор: сильные просадки FPS. Прогоны 5-6:
   Viewpoint slow frame main thread 337-423 ms при 3 fps; наш perf-лог
@@ -6340,3 +6343,14 @@ DevScriptLoadProbe подготовлен только в исходниках �
   `pathToLocationF` waypoint, а не конечную цель при обходе препятствия.
 - Функциональная часть маршрута принята. Пики `bodySyncMs` (в том числе 173 мс
   на первом создании) не относятся к waypoint и остаются в `PK-PERF-008`.
+
+#### PK-COMPAT-TRAITS-001 — убрать несовместимые B42 trait-definition
+
+- [ ] Диагностика 12.11: до входа в мир B42 удаляет `PersonalKnox:Companions1…4`
+  и lower-case варианты с `characterTraitType=null`. Эти script definitions
+  не регистрируют пользовательский CharacterTrait в B42 и создают ошибки при
+  каждом запуске.
+- [ ] Удалить неработающие definitions из пакета; стартовый размер отряда уже
+  надёжно задаётся Mod Options `companionCount` и Java fallback. Проверить
+  чистый запуск без строк `character_trait_definition removing script` и
+  сохранение/создание спутников.
