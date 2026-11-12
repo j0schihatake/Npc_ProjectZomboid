@@ -264,6 +264,21 @@ public final class PersonalKnoxAPI {
 
     public void ownFollowTarget3(double x, double y, double z) { ownLayer.followTarget(x, y, z); }
 
+    /** Cheap client-frame pulse for the directly controlled 1–4 starting companions. */
+    public int ownFollowPulse(Object player) {
+        if (player == null || !personal.knox.npc.own.OwnNpcRuntimePolicy.hasStartingCompanions(ownLayer.agents())) return 0;
+        try {
+            double x = ((Number) player.getClass().getMethod("getX").invoke(player)).doubleValue();
+            double y = ((Number) player.getClass().getMethod("getY").invoke(player)).doubleValue();
+            double z = ((Number) player.getClass().getMethod("getZ").invoke(player)).doubleValue();
+            ownLayer.followTarget(x, y, z);
+            ownLayer.refreshFollowTargets();
+            return ownBodies.pulseStartingFollowers(ownLayer);
+        } catch (ReflectiveOperationException ignored) {
+            return 0;
+        }
+    }
+
     public double ownTargetZ(String id) { return ownLayer.targetZ(id); }
     public String ownDismantleNearby(String id) { return ownBodies.dismantleNearby(id); }
     public String ownDismantlePlan(String id, String obstacle) { return ownBodies.plan(id, obstacle); }

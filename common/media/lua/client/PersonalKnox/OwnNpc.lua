@@ -6,7 +6,7 @@ local Util = require "PersonalKnox/Util"
 
 local deps
 local INTERVAL_MS, LOG_MS = 2000, 60000
-local last, lastLog, logged, lastSave = 0, 0, false, 0
+local last, lastLog, logged, lastSave, lastFollowPulse = 0, 0, false, 0, 0
 local pendingEquipment = nil
 local lastCorpseClean = 0
 local lastBaseProduce = 0
@@ -48,13 +48,23 @@ local function tick()
     local player = getSpecificPlayer(0)
     if not player or player:isDead() then return end
     local now = getTimestampMs()
+    local api = PersonalKnoxAPI.getInstance()
+    -- This is intentionally separate from the 2s strategic tick.  It only
+    -- drives at most four starting bodies along existing paths, so companions
+    -- react while the player is walking without waking A-Life every frame.
+    local pulseInterval = 250
+    local okFps, currentFps = pcall(function() return getAverageFPS() end)
+    if okFps and type(currentFps) == "number" and currentFps > 0 and currentFps < 30 then pulseInterval = 500 end
+    if now - lastFollowPulse >= pulseInterval then
+        lastFollowPulse = now
+        pcall(function() api:ownFollowPulse(player) end)
+    end
     local interval = INTERVAL_MS
     local okFps, fps = pcall(function() return getAverageFPS() end)
     if okFps and type(fps) == "number" and fps > 0 and fps < 30 then interval = 5000 end
     if now - last < interval then return end
     last = now
     if Settings.performanceMode() then return end
-    local api = PersonalKnoxAPI.getInstance()
     local members = api:knoxGroupMembers(player)
     if members == 0 then
         for _, npc in ipairs(deps.roster(player)) do

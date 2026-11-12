@@ -107,6 +107,32 @@ public final class OwnNpcLayer {
         targetZ.put("__follow__", z);
     }
 
+    /**
+     * Refreshes formation destinations without advancing simulation time.
+     * The render adapter calls this from its lightweight follow pulse; doing it
+     * separately prevents a visible companion from waiting for the two-second
+     * needs/A-Life runtime tick before reacting to player movement.
+     */
+    public int refreshFollowTargets() {
+        int refreshed = 0;
+        for (int index = 0; index < schedule.size(); index++) {
+            String id = schedule.get(index);
+            if (orderOf(id) != OwnNpcOrder.FOLLOW) continue;
+            var agent = agents.get(id);
+            if (agent == null) continue;
+            double targetX = followX, targetY = followY;
+            if (schedule.size() > 1) {
+                double angle = 2 * Math.PI * index / schedule.size();
+                double radius = 2.0 + 0.8 * (index % 4);
+                targetX += Math.cos(angle) * radius;
+                targetY += Math.sin(angle) * radius;
+            }
+            agents.put(id, agent.withTarget(targetX, targetY));
+            refreshed++;
+        }
+        return refreshed;
+    }
+
     public java.util.Map<String, Double> targetZMap() { return new LinkedHashMap<>(targetZ); }
 
     public void restoreTargetZ(java.util.Map<String, Double> values) {

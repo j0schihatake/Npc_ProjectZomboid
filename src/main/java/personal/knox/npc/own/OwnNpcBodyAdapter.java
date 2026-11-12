@@ -49,6 +49,25 @@ public final class OwnNpcBodyAdapter {
     public int sync(OwnNpcLayer layer) { return syncInternal(layer, false); }
     public int syncBudgeted(OwnNpcLayer layer) { return syncInternal(layer, true); }
 
+    /**
+     * Per-player-update motion for the small, directly controlled starting
+     * party.  This deliberately avoids population, zombie and inventory work:
+     * it is only an engine movement request toward already refreshed targets.
+     */
+    public int pulseStartingFollowers(OwnNpcLayer layer) {
+        if (layer == null || unavailable) return 0;
+        int moved = 0;
+        for (var agent : layer.agents()) {
+            if (!agent.id().startsWith("debug#") || layer.orderOf(agent.id()) != OwnNpcOrder.FOLLOW) continue;
+            Object body = bodies.get(agent.id());
+            if (body == null) continue;
+            move(agent.id(), body, agent.x(), agent.y(), agent.z(),
+                    agent.targetX(), agent.targetY(), layer.targetZ(agent.id()));
+            moved++;
+        }
+        return moved;
+    }
+
     /** Threatened agents are processed before the round-robin budget can skip them. */
     static java.util.List<String> threatFirstOrder(java.util.List<String> ids,
             java.util.Map<String, Long> alerts, java.util.Set<String> aiming, long now, int cursor) {
