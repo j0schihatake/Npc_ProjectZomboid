@@ -285,6 +285,35 @@ Events.OnGameStart.Add(function()
                 end
             end
             print('[PersonalKnox][visual] follow_moved='..string.format('%.2f',moved))
+            -- PK-FOLLOW-PHYSICS: verify native movement state, HOLD stop and resume.
+            local physicsId=nil
+            for i=0,api:ownCount()-1 do
+                local okBody,body=pcall(function() return api:ownBodyObject(api:ownId(i)) end)
+                if okBody and body then physicsId=api:ownId(i) break end
+            end
+            local physicsStart=getTimestampMs()
+            if physicsId then
+                local movingDuringFollow=false
+                for _=1,90 do
+                    local okBody,body=pcall(function() return api:ownBodyObject(physicsId) end)
+                    if okBody and body and body:isPlayerMoving() then movingDuringFollow=true break end
+                end
+                api:ownCommandAll('HOLD', 0, 0, 0)
+                local holdStart=getTimestampMs()
+                local stoppedTicks=0
+                while getTimestampMs()-holdStart<4000 do
+                    local okBody,body=pcall(function() return api:ownBodyObject(physicsId) end)
+                    if okBody and body and not body:isPlayerMoving() then stoppedTicks=stoppedTicks+1 end
+                    if stoppedTicks>=60 then break end
+                end
+                local okBody,body=pcall(function() return api:ownBodyObject(physicsId) end)
+                local bumpType=okBody and body and body:getBumpType() or 'unavailable'
+                local inspect=api:ownBodyInspect(physicsId)
+                print('[PersonalKnox][visual] physics follow_moving='..tostring(movingDuringFollow)
+                    ..' hold_stopped_ticks='..tostring(stoppedTicks)
+                    ..' bump='..tostring(bumpType)..' inspect='..inspect)
+                api:ownCommandAll('FOLLOW', player:getX(), player:getY(), player:getZ())
+            end
             local combatId=api:ownId(0)
             local okCombat,combatErr=pcall(function()
                 local spawned=api:ownDebugZombie(combatId)
