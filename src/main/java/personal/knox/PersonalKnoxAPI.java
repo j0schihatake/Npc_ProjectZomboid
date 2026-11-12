@@ -917,11 +917,15 @@ public final class PersonalKnoxAPI {
     }
 
     public String ownDebugSpawn(double x, double y, double z) {
+        return debugSpawn(x, y, z, true);
+    }
+
+    private String debugSpawn(double x, double y, double z, boolean syncBodies) {
         var event = ownLayer.debugSpawn(x, y, z);
         ownBodies.pinBody(event.agentId());
         ownLayer.order(event.agentId(), personal.knox.npc.own.OwnNpcOrder.FOLLOW, x + 3, y);
         ownLayer.followTarget(x, y);
-        ownBodies.syncBudgeted(ownLayer);
+        if (syncBodies) ownBodies.syncBudgeted(ownLayer);
         return event.agentId();
     }
 
@@ -944,11 +948,15 @@ public final class PersonalKnoxAPI {
 
     public int ownDebugBodySync() { return ownBodies.sync(ownLayer); }
     public String ownCreateCompanion(Object player) {
+        return createCompanion(player, true);
+    }
+
+    private String createCompanion(Object player, boolean syncBodies) {
         double[] p=personal.knox.npc.own.OwnNpcBodyAdapter.spawnPosition(player, ownLayer.count());
-        String id=ownDebugSpawn(p[0],p[1],p[2]);
+        String id=debugSpawn(p[0],p[1],p[2], syncBodies);
         ownLayer.order(id,personal.knox.npc.own.OwnNpcOrder.FOLLOW,p[0],p[1]);
         ownLayer.followTarget(p[0],p[1],p[2]);
-        ownBodies.sync(ownLayer);
+        if (syncBodies) ownBodies.sync(ownLayer);
         return id;
     }
     public boolean ownBodyReady(String id) { return ownBodies.ready(id); }
@@ -968,10 +976,14 @@ public final class PersonalKnoxAPI {
         if (count == 0) count = fallbackCount;
         var ids = new java.lang.StringBuilder();
         for (int i = 0; i < count; i++) {
-            String id = ownCreateCompanion(player);
+            String id = createCompanion(player, false);
             if (id == null || id.isBlank()) break;
             ids.append(id).append(';');
         }
+        // A four-person start must not force four full, synchronous body passes
+        // during world loading.  The regular bounded runtime completes any
+        // remaining bodies on following ticks.
+        ownBodies.syncBudgeted(ownLayer);
         return ids.toString();
     }
 
