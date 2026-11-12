@@ -94,6 +94,7 @@ public final class BrainTest {
         try { api.mobilityPlan(20, true, false, 0.4, true, true, "bad", true, true, true, 0); throw new AssertionError("Bad supply accepted"); }
         catch (IllegalArgumentException expected) { }
         ReactionTest.run();
+        personal.knox.alife.AlifeMaterializationPlanTest.run();
         SupplyEligibilityTest.run();
         KnoxTransferProbeTest.run();
         KnoxRosterTest.run();

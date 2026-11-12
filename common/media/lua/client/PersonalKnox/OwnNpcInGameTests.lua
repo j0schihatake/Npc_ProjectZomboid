@@ -529,8 +529,12 @@ function Tests.run(player)
             and api:alifeEncounterCount() >= 1
     end)
     check("alife-bodies", function()
-        local count = api:ownAlifeMaterialize(player, 4)
-        return count ~= nil and count >= 0
+        local px, py, pz = player:getX(), player:getY(), player:getZ()
+        local tx, ty = px + 6, py + 2
+        api:alifeSquad("ingame-route", "patrol", 2, 100, 4, "TRAVEL", px + 1, py, pz, tx, ty)
+        local count = api:ownAlifeMaterialize(player, 8)
+        return count ~= nil and count >= 1
+            and api:ownAlifeRouteRetained("alife-ingame-route", tx, ty) == true
     end)
     check("alife-advanced", function()
         local result = api:ownAlifeAdvanced()

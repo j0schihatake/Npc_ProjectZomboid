@@ -1086,20 +1086,31 @@ public final class PersonalKnoxAPI {
                 if (squad.distanceTo(px, py) > 80) continue;
                 String id = "alife-" + squad.id();
                 near.add(id);
+                var plan = personal.knox.alife.AlifeMaterializationPlan.forSquad(squad);
                 if (ownLayer.agent(id) == null) {
                     var state = new personal.knox.npc.NpcState(100, 0.3, 0.3, 0.3, 70, false, false,
                             personal.knox.npc.NpcState.Role.GUARD, personal.knox.npc.NpcState.Task.GUARD);
                     ownLayer.spawn(new personal.knox.npc.own.OwnNpcAgent(id, squad.factionId(),
-                            squad.x(), squad.y(), pz, squad.targetX(), squad.targetY(), squad.supplies(), state));
-                } else {
-                    ownLayer.order(id, personal.knox.npc.own.OwnNpcOrder.GUARD, squad.targetX(), squad.targetY());
+                            squad.x(), squad.y(), pz, plan.targetX(), plan.targetY(), squad.supplies(), state));
                 }
+                // Apply this on the first promotion too: an agent must have the
+                // same mission immediately, not only after the next A-Life tick.
+                ownLayer.order(id, plan.order(), plan.targetX(), plan.targetY());
                 count++;
             }
             for (var agent : ownLayer.agents())
                 if (agent.id().startsWith("alife-") && !near.contains(agent.id())) ownLayer.remove(agent.id());
             return count;
         } catch (Throwable error) { return 0; }
+    }
+
+    /** True when a rendered A-Life representative still has its strategic destination. */
+    public boolean ownAlifeRouteRetained(String id, double targetX, double targetY) {
+        var agent = ownLayer.agent(id);
+        return agent != null && id != null && id.startsWith("alife-")
+                && Math.abs(agent.targetX() - targetX) < 0.01
+                && Math.abs(agent.targetY() - targetY) < 0.01
+                && ownLayer.orderOf(id) == personal.knox.npc.own.OwnNpcOrder.GUARD;
     }
 
     public String alifeRadioCall(String faction, int day, int standing) { return alife.radioCall(faction, day, standing); }
