@@ -31,8 +31,11 @@ def main():
     validate('module Test { trait One { Text = "}", } /* { */ // }\n }')
     paths = sorted((ROOT / '42/media/scripts').rglob('*.txt'))
     for path in paths:
+        lines = path.read_text(encoding='utf-8-sig').splitlines()
+        if len(lines) < 2 or not lines[-1].lstrip().startswith('//'):
+            raise SystemExit(f'{path.relative_to(ROOT)}: require a terminal comment after module closure')
         try:
-            validate(path.read_text(encoding='utf-8-sig'))
+            validate('\n'.join(lines))
         except ValueError as error:
             raise SystemExit(f'{path.relative_to(ROOT)}: {error}') from error
     print(f'PZ script block checks passed: {len(paths)} files; missing/extra brace regression covered.')

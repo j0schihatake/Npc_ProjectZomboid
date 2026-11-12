@@ -44,3 +44,5 @@ module personalknox
         MutuallyExclusiveTraits = personalknox:companions1; personalknox:companions2; personalknox:companions3,
     }
 }
+// End of PersonalKnox trait definitions. Keep a line after the module brace:
+// this B42 loader can otherwise serve the preceding cached terminal line.

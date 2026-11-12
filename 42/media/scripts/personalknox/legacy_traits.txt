@@ -40,3 +40,4 @@ module PersonalKnox
         UIDescription = UI_trait_PersonalCompanions4Desc,
     }
 }
+// Legacy trait compatibility definitions end here.
