@@ -2094,6 +2094,10 @@ public final class OwnNpcBodyAdapter {
             invoke(body, "setDirectionAngle", new Class<?>[]{float.class}, (float) Math.toDegrees(Math.atan2(dy, dx)));
             invoke(body, "setMoving", new Class<?>[]{boolean.class}, true);
             invoke(body, "setAnimated", new Class<?>[]{boolean.class}, true);
+            // Generated IsoPlayer bodies are not in the normal local-player
+            // update list. MoveForward/moveUnmodded updates their position, but
+            // the animation state machine only advances through update().
+            try { body.getClass().getMethod("update").invoke(body); } catch (Throwable ignored) { }
         } else {
             invoke(body, "setVariable", new Class<?>[]{String.class, boolean.class}, "bMoving", false);
             invoke(body, "setMoving", new Class<?>[]{boolean.class}, false);
