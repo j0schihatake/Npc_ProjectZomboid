@@ -168,6 +168,8 @@ public final class PersonalKnoxAPI {
 
     public String ownIdentity(String id) { return ownBodies.identitySummary(id); }
     public String ownBodyId(Object body) { return ownBodies.bodyId(body); }
+    /** Lua-facing safe key: Java-side try/catch keeps a missing method from killing Kahlua pcall. */
+    public String ownNpcKey(Object npc) { return ownBodies.npcKey(npc); }
     public int ownPersistIdentities() { return ownBodies.persistIdentities(); }
     public int ownLoadIdentities() { return ownBodies.loadIdentities(); }
 
@@ -947,6 +949,8 @@ public final class PersonalKnoxAPI {
     public String ownBodyInspect(String id) { return ownBodies.inspect(id); }
     /** Dev/game adapter hook: the real IsoPlayer body for an own agent, or null. */
     public Object ownBodyObject(String id) { return ownBodies.body(id); }
+    /** Lua-facing safe resolve: Java try/catch keeps missing methods from killing pcall. */
+    public Object ownNpcBody(Object npc) { return ownBodies.npcBody(npc); }
 
     public String ownBodyWorn(String id) { return ownBodies.worn(id); }
 

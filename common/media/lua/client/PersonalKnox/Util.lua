@@ -1,13 +1,18 @@
 local Util = {}
 
--- Prefer getId when available (tests/older objects), then getUsername, then the object.
+-- Prefer our Java-side key (safe against missing methods on ByteBuddy bodies),
+-- then getId for plain tables in tests, then getUsername.
 function Util.id(npc)
     if not npc then return "none" end
-    local ok, id = pcall(function() return npc:getId() end)
+    if PersonalKnoxAPI then
+        local ok, key = pcall(function() return PersonalKnoxAPI.getInstance():ownNpcKey(npc) end)
+        if ok and key ~= nil and key ~= "" then return tostring(key) end
+    end
+    local ok, id = pcall(function() return npc.getId and npc:getId() end)
     if ok and id ~= nil and id ~= "" then return tostring(id) end
-    local ok2, name = pcall(function() return npc:getUsername() end)
+    local ok2, name = pcall(function() return npc.getUsername and npc:getUsername() end)
     if ok2 and name ~= nil and name ~= "" then return tostring(name) end
-    return tostring(npc)
+    return "npc"
 end
 
 -- B42 removed getItemCountFromTypeRecursive on some builds; fall back to a bounded scan.

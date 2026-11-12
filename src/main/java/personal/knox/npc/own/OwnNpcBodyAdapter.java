@@ -1157,6 +1157,36 @@ public final class OwnNpcBodyAdapter {
         return "";
     }
 
+    /** Java-side resolve for harvest menus: our body, a Knox wrapper's body, or null. */
+    public Object npcBody(Object npc) {
+        if (npc == null) return null;
+        if (bodyId(npc) != null && !bodyId(npc).isEmpty()) return npc;
+        try {
+            var method = npc.getClass().getMethod("getWorldObject");
+            Object body = method.invoke(npc);
+            return body != null && !bodyId(body).isEmpty() ? body : body;
+        } catch (Throwable ignored) { }
+        return null;
+    }
+
+    /** Safe Lua-side identity key: never lets a missing Java method abort a Lua pcall. */
+    public String npcKey(Object npc) {
+        if (npc == null) return "none";
+        String id = bodyId(npc);
+        if (!id.isEmpty()) return id;
+        try {
+            var method = npc.getClass().getMethod("getId");
+            Object value = method.invoke(npc);
+            if (value != null && !String.valueOf(value).isEmpty()) return String.valueOf(value);
+        } catch (Throwable ignored) { }
+        try {
+            var method = npc.getClass().getMethod("getUsername");
+            Object value = method.invoke(npc);
+            if (value != null && !String.valueOf(value).isEmpty()) return String.valueOf(value);
+        } catch (Throwable ignored) { }
+        return npc.getClass().getSimpleName();
+    }
+
     public Object nearestBody(double x, double y, double z, double radius) {
         Object best = null;
         double bestDistance = radius * radius;

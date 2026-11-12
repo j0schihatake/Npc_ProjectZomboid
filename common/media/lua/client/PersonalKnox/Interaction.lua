@@ -4,11 +4,11 @@ local deps
 
 -- Own bodies are IsoPlayer subclasses the adapter knows directly;
 -- Knox NPC wrappers expose their body through getWorldObject().
+-- Resolve entirely on the Java side: Lua must never call body methods that
+-- ByteBuddy subclasses may not have (a Kahlua "Tried to call nil" escapes pcall).
 local function ownBodyObject(npc)
     if not PersonalKnoxAPI or not npc then return nil end
-    local okId, id = pcall(function() return PersonalKnoxAPI.getInstance():ownBodyId(npc) end)
-    if okId and type(id) == "string" and id ~= "" then return npc end
-    local ok, body = pcall(function() return npc:getWorldObject() end)
+    local ok, body = pcall(function() return PersonalKnoxAPI.getInstance():ownNpcBody(npc) end)
     return ok and body or nil
 end
 
@@ -105,7 +105,10 @@ local function addonOptions(player, npc)
         options[#options + 1] = {label=label, target=target, fn=fn, args={...}, n=select("#", ...)}
     end
     deps.reactions(collector, player)
-    deps.fill(collector, player, npc)
+    local ok, err = pcall(deps.fill, collector, player, npc)
+    if not ok then
+        print('[PersonalKnox][own-menu] fill error: ' .. tostring(err))
+    end
     return options
 end
 

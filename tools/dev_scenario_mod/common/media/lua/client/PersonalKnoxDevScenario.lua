@@ -129,6 +129,7 @@ Events.OnGameStart.Add(function()
     setGameSpeed(1)
     local started=getTimestampMs();local ticks=0
     local visualStart,visualAt,visualDone=nil,0,false
+    local visualPhysics=nil
     local npcReader=getFileReader('PersonalKnox-dev-npc.txt',false)
     local testNpc=npcReader and npcReader:readLine()==config.nonce
     local restoreNpc=testNpc and npcReader:readLine()=='own-restore'
@@ -271,8 +272,32 @@ Events.OnGameStart.Add(function()
                 end
             end
             visualAt=nowMs+10000
+            -- PK-FOLLOW-PHYSICS: sample isPlayerMoving() in the FIRST follow window.
+            -- Pick the FARTHEST body from the formation point: the nearest one is
+            -- often already at its slot and shows no walking state to observe.
+            local physicsId,physicsBest=nil,-1
+            for i=0,api:ownCount()-1 do
+                local cid=api:ownId(i)
+                local okBody,body=pcall(function() return api:ownBodyObject(cid) end)
+                if okBody and body then
+                    local okD,dist=pcall(function()
+                        return math.abs(body:getX()-tx)+math.abs(body:getY()-ty)
+                    end)
+                    if okD and type(dist)=='number' and dist>physicsBest then
+                        physicsBest,physicsId=dist,cid
+                    end
+                end
+            end
+            if physicsId then
+                visualPhysics={id=physicsId,moving=false,phase='follow',ticks=0,stopped=0,deadline=nowMs+12000}
+            else
+                print('[PersonalKnox][visual] physics unavailable inspect='
+                    ..tostring(api:ownBodyInspect(api:ownId(0))))
+            end
             print('[PersonalKnox][visual] follow_started command='..tostring(okCmd)
-                ..' bodies='..tostring(api:ownCount()))
+                ..' bodies='..tostring(api:ownCount())
+                ..' physics_id='..tostring(physicsId)
+                ..' physics_dist='..string.format('%.1f',physicsBest))
         elseif visualStart and not visualDone and nowMs>=visualAt then
             visualDone=true
             local api=PersonalKnoxAPI.getInstance()
@@ -285,35 +310,8 @@ Events.OnGameStart.Add(function()
                 end
             end
             print('[PersonalKnox][visual] follow_moved='..string.format('%.2f',moved))
-            -- PK-FOLLOW-PHYSICS: verify native movement state, HOLD stop and resume.
-            local physicsId=nil
-            for i=0,api:ownCount()-1 do
-                local okBody,body=pcall(function() return api:ownBodyObject(api:ownId(i)) end)
-                if okBody and body then physicsId=api:ownId(i) break end
-            end
-            local physicsStart=getTimestampMs()
-            if physicsId then
-                local movingDuringFollow=false
-                for _=1,90 do
-                    local okBody,body=pcall(function() return api:ownBodyObject(physicsId) end)
-                    if okBody and body and body:isPlayerMoving() then movingDuringFollow=true break end
-                end
-                api:ownCommandAll('HOLD', 0, 0, 0)
-                local holdStart=getTimestampMs()
-                local stoppedTicks=0
-                while getTimestampMs()-holdStart<4000 do
-                    local okBody,body=pcall(function() return api:ownBodyObject(physicsId) end)
-                    if okBody and body and not body:isPlayerMoving() then stoppedTicks=stoppedTicks+1 end
-                    if stoppedTicks>=60 then break end
-                end
-                local okBody,body=pcall(function() return api:ownBodyObject(physicsId) end)
-                local bumpType=okBody and body and body:getBumpType() or 'unavailable'
-                local inspect=api:ownBodyInspect(physicsId)
-                print('[PersonalKnox][visual] physics follow_moving='..tostring(movingDuringFollow)
-                    ..' hold_stopped_ticks='..tostring(stoppedTicks)
-                    ..' bump='..tostring(bumpType)..' inspect='..inspect)
-                api:ownCommandAll('FOLLOW', player:getX(), player:getY(), player:getZ())
-            end
+            -- PK-FOLLOW-PHYSICS: the physics state machine started in the first
+            -- window; HOLD stop is issued by it once moving has been observed.
             local combatId=api:ownId(0)
             local okCombat,combatErr=pcall(function()
                 local spawned=api:ownDebugZombie(combatId)
@@ -392,6 +390,36 @@ Events.OnGameStart.Add(function()
                 Events.OnTickEvenPaused.Remove(poll);result('FAIL','own_npc_spawn_failed');return
             end
             if npcReadyTicks<3 then return end
+        end
+        -- PK-FOLLOW-PHYSICS: the visual/physics block runs on its own clock
+        -- (visualStart..visualAt+~14s); the final gate must not race past it
+        -- once the follow measurement has been started.
+        if visualStart and not visualDone then return end
+        if visualPhysics then
+            -- Multi-frame PK-FOLLOW-PHYSICS state machine.
+            local api=PersonalKnoxAPI.getInstance()
+            local okBody,body=pcall(function() return api:ownBodyObject(visualPhysics.id) end)
+            local moving=okBody and body and body:isPlayerMoving() or false
+            if visualPhysics.phase=='follow' then
+                if moving then visualPhysics.moving=true end
+                if visualPhysics.moving or nowMs>=visualPhysics.deadline then
+                    api:ownCommandAll('HOLD', 0, 0, 0)
+                    visualPhysics.phase='hold'
+                    visualPhysics.deadline=nowMs+4000
+                end
+            elseif visualPhysics.phase=='hold' then
+                if not moving then visualPhysics.stopped=visualPhysics.stopped+1 end
+                if visualPhysics.stopped>=60 or nowMs>=visualPhysics.deadline then
+                    local bumpType=okBody and body and body:getBumpType() or 'unavailable'
+                    local inspect=api:ownBodyInspect(visualPhysics.id)
+                    print('[PersonalKnox][visual] physics follow_moving='..tostring(visualPhysics.moving)
+                        ..' hold_stopped_ticks='..tostring(visualPhysics.stopped)
+                        ..' bump='..tostring(bumpType)..' inspect='..inspect)
+                    api:ownCommandAll('FOLLOW', player:getX(), player:getY(), player:getZ())
+                    visualPhysics=nil
+                end
+            end
+            return
         end
         if getTimestampMs()-started<config.seconds*1000 then return end
         Events.OnTickEvenPaused.Remove(poll)
