@@ -22,8 +22,7 @@ public final class OwnNpcBodyAdapter {
     private final Map<String, String> pendingEquipment = new HashMap<>();
     private final Map<String, String> lastWeapon = new HashMap<>();
     private volatile String startingWeapon = "melee";
-    private volatile String pathGoal = "";
-    private volatile long lastPathAt = 0L;
+    private final OwnNpcPathRequests pathRequests = new OwnNpcPathRequests();
     private volatile int factionRangedChance = 40;
     private volatile int factionMeleeChance = 40;
     private volatile boolean groupAlert = false;
@@ -107,6 +106,7 @@ public final class OwnNpcBodyAdapter {
                 }
                 if (layer.agent(agent.id()) == null) {
                     var dead = bodies.remove(agent.id());
+                    pathRequests.remove(agent.id());
                     if (dead != null) call(dead, "removeFromWorld");
                     pathCache.remove(agent.id());
                     dismantles.remove(agent.id());
@@ -127,14 +127,8 @@ public final class OwnNpcBodyAdapter {
                     layer.order(agent.id(), OwnNpcOrder.GUARD, nx, ny);
                 }
                 double tx = agent.targetX(), ty = agent.targetY();
-                if (layer.orderOf(agent.id()) == OwnNpcOrder.FOLLOW) {
-                    var group = layer.agents();
-                    int index = 0;
-                    for (int i = 0; i < group.size(); i++) if (group.get(i).id().equals(agent.id())) { index = i; break; }
-                    double angle = group.isEmpty() ? 0 : (Math.PI * 2 * index / group.size());
-                    tx += Math.cos(angle) * 1.4;
-                    ty += Math.sin(angle) * 1.4;
-                }
+                // The layer already owns formation targets. Offsetting again makes
+                // the body miss that target indefinitely and repeats a group scan.
                 double targetZ = layer.targetZ(agent.id());
                 if ((Math.hypot(tx - agent.x(), ty - agent.y()) > 0.05
                         || Math.abs(targetZ - agent.z()) > 0.4 || bodyDistance(body, agent.x(), agent.y()) > 0.05)
@@ -180,6 +174,7 @@ public final class OwnNpcBodyAdapter {
             var stale = new HashSet<>(bodies.keySet());
             stale.removeAll(seen);
             for (var id : stale) {
+                pathRequests.remove(id);
                 pathCache.remove(id);
                 dismantles.remove(id);
                 var body = bodies.remove(id);
@@ -1756,14 +1751,10 @@ public final class OwnNpcBodyAdapter {
         double dx = tx - bx;
         double dy = ty - by;
         if (Math.hypot(dx, dy) > 0.6) {
-            long now = System.currentTimeMillis();
-            String key = id + "|" + String.format(java.util.Locale.ROOT, "%.1f,%.1f", tx, ty);
-            if (!key.equals(pathGoal) || now - lastPathAt > 1500L) {
+            if (pathRequests.request(id, tx, ty, targetZ, System.nanoTime())) {
                 try { body.getClass().getMethod("pathToLocationF", float.class, float.class, float.class)
                         .invoke(body, (float) tx, (float) ty, (float) targetZ); }
                 catch (Throwable ignored) { }
-                pathGoal = key;
-                lastPathAt = now;
             }
             invoke(body, "setDirectionAngle", new Class<?>[]{float.class}, (float) Math.toDegrees(Math.atan2(dy, dx)));
             invoke(body, "setMoving", new Class<?>[]{boolean.class}, true);

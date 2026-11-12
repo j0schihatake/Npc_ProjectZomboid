@@ -131,6 +131,8 @@ public final class BrainTest {
         personal.knox.npc.own.OwnNpcTargetZCodecTest.run();
         personal.knox.npc.own.OwnNpcTraversalTest.run();
         personal.knox.npc.own.OwnNpcPathfinderTest.run();
+        personal.knox.npc.own.OwnNpcPathRequestsTest.run();
+        personal.knox.npc.own.OwnNpcGameClockTest.run();
         personal.knox.npc.own.OwnNpcTraversalGridTest.run();
         personal.knox.npc.own.OwnNpcCombatTest.run();
         personal.knox.npc.own.OwnNpcToolUseTest.run();

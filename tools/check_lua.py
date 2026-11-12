@@ -14,11 +14,14 @@ function getText(key, ...) return key end
 function getModInfoByID(id) assert(id=='PersonalKnox');return {getModVersion=function() return expectedLuaVersion end} end
 Events={EveryTenMinutes={Add=function(fn) tick=fn end}, OnFillWorldObjectContextMenu={Add=function(fn) contextCallback=fn end},
     EveryOneMinute={Add=function(fn) reactionTick=fn end}, OnGameStart={Add=function(fn) reactionReset=fn end},
+    OnSave={Add=function() end}, OnAddMessage={Add=function() end}, OnZombieUpdate={Add=function() end},
     OnKeyPressed={Add=function(fn) recallKey=fn end}, OnPlayerUpdate={Add=function(fn) playerUpdate=fn end}}
 package.preload.KnoxEventLoader=function() return {} end
 PersonalKnoxAPI={getInstance=function() return {
     supplyPlan=function() return "essentials" end,
     supplyCategoryNeeded=function() return true end, -- This fixture has an empty inventory.
+    dbSettings=function() return '' end, dbPath=function() return 'fixture/PersonalKnox.db' end,
+    zombiePathMode=function() end,
 } end}
 local Supply=require "PersonalKnox/Supplies"
 local building={}

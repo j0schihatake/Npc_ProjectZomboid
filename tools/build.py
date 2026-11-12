@@ -17,6 +17,7 @@ def main():
     args = parser.parse_args()
     if not args.agent.is_file():
         raise SystemExit('Pass --agent /path/to/ZombieBuddy.jar')
+    subprocess.run([sys.executable, str(ROOT/'tools/check_trait_scripts.py')], check=True)
     subprocess.run([sys.executable, str(ROOT/'tools/export_dialogues.py')], check=True)
     classes = ROOT/'build/classes'
     if classes.exists(): shutil.rmtree(classes)

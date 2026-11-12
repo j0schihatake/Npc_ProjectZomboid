@@ -22,6 +22,7 @@ package.preload['PZAPI/ModOptions'] = function() return PZAPI.ModOptions end
 PersonalKnoxAPI = {getInstance=function() return {
   dbSettings=function() return "performanceMode\ttrue\nzombieAttackOwnNpc\tfalse\nactiveBodyLimit\t12\n" end,
   dbSetSetting=function(self,k,v) Saved[k]=v end,
+  dbPath=function() return 'fixture/PersonalKnox.db' end,
 } end}
 Saved = {}
 ''')

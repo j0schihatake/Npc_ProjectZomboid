@@ -20,21 +20,49 @@
 
 ### Аудит и дефекты перед новым пакетом
 
+- [ ] PK-LOAD-TRAITS-20261112: baseline застрял в ScriptParser.parseTokens;
+  в 42/media/scripts/personalknox/traits.txt отсутствует закрывающая скобка
+  module. Исправить структуру и добавить проверку до сборки JAR, затем повторить
+  ранний игровой прогон. Доказательство: build/baseline-thread-dump.log.
 - [ ] PK-AUDIT-BASELINE: проверить обе реальные сборки, SHA-256, approval store,
   загрузку JAR, ошибки, результат сценария. 0.77.0 — исходная база, не новый релиз.
 - [ ] PK-FOLLOW-PATH-OWNERSHIP: проверить общий pathGoal/lastPathAt в адаптере:
   один NPC не должен сбрасывать интервал перепланирования другого.
+- [ ] PK-FOLLOW-DOUBLE-FORMATION: OwnNpcLayer уже вычисляет точку строя;
+  BodyAdapter добавляет второе кольцо 1.4 клетки и O(N²) поиск индекса.
+  Использовать единственную цель слоя, проверить реальное прибытие и HOLD.
 - [ ] PK-FOLLOW-PHYSICS: проверить штатное движение, остановку, анимации,
   вертикальные маршруты и существующий traversal до ввода новых механизмов.
+- [ ] PK-RUNTIME-CLOCK: заменить фиксированные 0.01 часа реальным игровым
+  временем; проверить паузу, ускорение, смену мира и откат часов.
 - [ ] PK-DB-SAFETY: аудит per-save путей, атомарности миграций, rollback,
   backup/restore, будущих версий и отсутствия записи в защищённые каталоги.
 - [ ] PK-RELEASE-EVIDENCE: журнал задач, коммитов, тестов, хешей, запусков,
   производительности и следующего пакета; разделять реализацию и приёмку.
+- [ ] PK-TEST-FIXTURES-20261112: check_own_npc_bridge, check_settings_db и
+  check_lua отстают от API (OnSave, dbPath, ownRuntimeTick). Восстановить
+  явные mock-контракты без ослабления проверок; ошибки не считать PASS.
 
 Первый запуск отказал: Restart refused: the live game is not exclusively this
 launcher-owned dev instance. После штатного закрытия пользователем точная команда
 собрала оба мода и запустила baseline, nonce 5d711212715dd41387e6758fd8882bc9.
 Результат пока не принят.
+
+Предварительный пакет: 4 содержательных исправления, не релиз из 50:
+1. PK-LOAD-TRAITS-20261112: закрыт module, добавлен build-guard структуры scripts.
+2. PK-FOLLOW-PATH-OWNERSHIP: отдельный интервал маршрутов каждого NPC,
+   малые смещения цели не сбрасывают путь, смена этажа обновляет запрос.
+3. PK-RUNTIME-CLOCK: потребности используют прошедшее игровое время.
+4. PK-FOLLOW-DOUBLE-FORMATION: физическое тело получает единственную цель слоя.
+Тесты/версия/документация отдельно не засчитываются как новые игровые функции.
+Диагностическая сборка 0.80.1 не является принятым релизом.
+Java BrainTest (включая независимые пути и игровой clock): PASS в
+build/runtime-check/tests.log; Lua bridge, settings_db, check_lua и check_run_test:
+PASS после восстановления явных mock-контрактов. Игра этих правок ещё не проверила.
+Baseline SHA-256 PersonalKnox: 67f8bf2d4b56f5b129762e2d2aaaf806b22bdeb6b4be51d226ac53922e0d9545.
+WorldGen: de7cea33767ddb59d74dd0ddbf9320f1a3a8957a5042e90dd962bc039b6b9beb.
+Оба совпали с launcher manifest и approval store; baseline завис в script parser,
+не принят. Доказательства: build/evidence/20261112-baseline/report.json и console.txt.
 
 
 ## Программа двух модов — главная цель

@@ -43,3 +43,4 @@ module personalknox
         UIDescription = UI_trait_PersonalCompanions4Desc,
         MutuallyExclusiveTraits = personalknox:companions1; personalknox:companions2; personalknox:companions3,
     }
+}

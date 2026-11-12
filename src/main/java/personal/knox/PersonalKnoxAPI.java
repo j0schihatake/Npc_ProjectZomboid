@@ -24,6 +24,7 @@ public final class PersonalKnoxAPI {
     private final personal.knox.npc.own.OwnNpcPopulation ownPopulation = new personal.knox.npc.own.OwnNpcPopulation();
     private final personal.knox.npc.own.OwnNpcLayer ownLayer = new personal.knox.npc.own.OwnNpcLayer();
     private final personal.knox.npc.own.OwnNpcBodyAdapter ownBodies = new personal.knox.npc.own.OwnNpcBodyAdapter();
+    private final personal.knox.npc.own.OwnNpcGameClock ownGameClock = new personal.knox.npc.own.OwnNpcGameClock();
     private final personal.knox.npc.ZombiePathPolicy zombiePath = new personal.knox.npc.ZombiePathPolicy();
     private final personal.knox.db.ModDatabase database = personal.knox.db.ModDatabase.getInstance();
 
@@ -602,7 +603,13 @@ public final class PersonalKnoxAPI {
             ownGroup("player-squad", "own", Math.max(1, members), px, py);
             ownSync(px, py, radius, Math.max(1, bodyLimit));
             ownFollowTarget3(px, py, pz);
-            ownTick(0.01, 32);
+            double elapsedHours = 0;
+            try {
+                Object gameTime = Class.forName("zombie.GameTime").getMethod("getInstance").invoke(null);
+                double hours = ((Number) gameTime.getClass().getMethod("getWorldAgeHours").invoke(gameTime)).doubleValue();
+                elapsedHours = ownGameClock.elapsed(player, hours);
+            } catch (ReflectiveOperationException ignored) { }
+            ownTick(elapsedHours, 32);
             ownBodies.setMoveBudget(Math.max(1, Math.min(64, moveBudget)));
             int bodies = ownBodies.syncBudgeted(ownLayer);
             return "active=" + ownLayer.count() + " bodies=" + bodies;
