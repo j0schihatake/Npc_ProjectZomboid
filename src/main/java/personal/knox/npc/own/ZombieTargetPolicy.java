@@ -14,7 +14,11 @@ public final class ZombieTargetPolicy {
             throw new IllegalArgumentException("Invalid zombie target distances");
         if (currentOther) return Choice.KEEP;
         if (currentOwnNpc && ownNpcDistance <= retainRange) return Choice.KEEP;
-        if (ownNpcDistance <= acquireRange && ownNpcDistance <= playerDistance + 1.0) return Choice.OWN_NPC;
+        // Followers deliberately stay close to the player.  A strict
+        // nearest-target rule therefore makes them almost invisible to zombies.
+        // Allow a small combat margin so nearby companions can draw attacks,
+        // defend themselves and give the player room to disengage.
+        if (ownNpcDistance <= acquireRange && ownNpcDistance <= playerDistance + 3.0) return Choice.OWN_NPC;
         if (Double.isFinite(playerDistance)) return Choice.PLAYER;
         return Choice.NONE;
     }
