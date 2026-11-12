@@ -13,6 +13,7 @@ public final class OwnNpcBodyAdapterTest {
         public void setMoving(boolean v){moving=v;}
         public void setAnimated(boolean v){}
         public void setVariable(String key, boolean value){}
+        public void moveUnmodded(float dx,float dy){x+=dx;y+=dy;}
     }
     public static class EnginePlayer {
         final Object cell,desc; final int x,y,z;
@@ -36,7 +37,8 @@ public final class OwnNpcBodyAdapterTest {
         method.setAccessible(true);
         var adapter=new OwnNpcBodyAdapter();var body=new Body();
         method.invoke(adapter,"test",body,0d,0d,0d,0d,10d,0d);
-        assert Math.abs(body.angle-90)<0.001 && body.moving : "Northward movement uses 90 degrees";
+        assert Math.abs(body.angle-90)<0.001 && body.moving && body.y>0
+                : "Northward movement uses engine movement and degrees";
         method.invoke(adapter,"test",body,0d,0d,0d,-10d,0d,0d);
         assert Math.abs(Math.abs(body.angle)-180)<0.001 : "Westward movement uses 180 degrees";
         method.invoke(adapter,"test",body,0d,0d,0d,0d,0d,0d);

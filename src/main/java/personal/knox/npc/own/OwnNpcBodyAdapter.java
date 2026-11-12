@@ -2050,15 +2050,30 @@ public final class OwnNpcBodyAdapter {
                         .invoke(body, (float) sx, (float) sy, (float) targetZ); }
                 catch (Throwable ignored) { }
             }
-            // Our render bodies are IsoPlayer subclasses.  Unlike an engine NPC,
-            // their path request alone does not feed an input vector, so they can
-            // remain visibly frozen with a valid route.  MoveForward writes the
-            // engine's next-position request (and therefore keeps collision and
-            // animation processing); it is a small step toward the same waypoint,
-            // not a position teleport.
-            try { body.getClass().getMethod("MoveForward", float.class, float.class, float.class, float.class)
-                    .invoke(body, 0.45f, (float) dx, (float) dy, 0f); }
-            catch (Throwable ignored) { }
+            // Generated NPCs are IsoPlayer subclasses but are not registered as
+            // a local/remote network player.  MoveForward only fills nextX/nextY
+            // in that case, so the request is never committed by IsoPlayer's
+            // normal update loop.  moveUnmodded is the engine's small real move:
+            // it updates the current square and keeps the animation graph in the
+            // usual movement path.  It follows the collision-checked waypoint
+            // above; this is not a coordinate teleport.
+            double distance = Math.hypot(dx, dy);
+            float step = (float) Math.min(0.14, distance);
+            boolean moved = false;
+            if (distance > 1e-6) {
+                try {
+                    body.getClass().getMethod("moveUnmodded", float.class, float.class)
+                            .invoke(body, (float) (dx / distance * step), (float) (dy / distance * step));
+                    moved = true;
+                } catch (Throwable ignored) { }
+            }
+            // B42 variants without moveUnmodded retain the previous safe engine
+            // request as a compatibility fallback.
+            if (!moved) {
+                try { body.getClass().getMethod("MoveForward", float.class, float.class, float.class, float.class)
+                        .invoke(body, 0.14f, (float) dx, (float) dy, 0f); }
+                catch (Throwable ignored) { }
+            }
             // setMoving is only a character flag.  B42's advanced animation graph
             // selects the locomotion blend from bMoving, so an NPC IsoPlayer can
             // otherwise slide while its next position is updated correctly.
