@@ -409,7 +409,6 @@ local function onContext(playerIndex, context, worldObjects, test)
                         if player and player.Say then player:Say(summary) end
                     end)
                 end
-            end
         end
     end
     if #members == 0 then return end
