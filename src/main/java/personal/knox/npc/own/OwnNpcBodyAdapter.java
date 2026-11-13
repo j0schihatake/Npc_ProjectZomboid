@@ -9,6 +9,11 @@ import java.util.Map;
 /** Java-side body adapter via reflection: no compile-time dependency on Java 25 game classes. */
 public final class OwnNpcBodyAdapter {
     private final Map<String, Object> bodies = new HashMap<>();
+    // The engine does not tick generated IsoPlayer bodies through its normal
+    // player loop. Keep the last requested visual state here so the shared
+    // locomotion controller can advance the real B42 animation graph without
+    // repeatedly resetting a blend on every 50 ms pulse.
+    private final Map<String, String> locomotionStates = new HashMap<>();
     private final java.util.Set<String> pinnedBodies = new HashSet<>();
     private final Map<String, NpcIdentity> identities = new HashMap<>();
     private record PathState(double tx, double ty, java.util.List<OwnNpcPathfinder.Point> points, int index) { }
@@ -285,6 +290,7 @@ public final class OwnNpcBodyAdapter {
 
     private void removeBody(String id) {
         Object body = bodies.remove(id);
+        locomotionStates.remove(id);
         pathRequests.remove(id);
         pathRequests.removeWaypoint(id);
         pinnedBodies.remove(id);
@@ -2113,20 +2119,14 @@ public final class OwnNpcBodyAdapter {
                         .invoke(body, 0.14f, (float) dx, (float) dy, 0f); }
                 catch (Throwable ignored) { }
             }
-            // setMoving is only a character flag.  B42's advanced animation graph
-            // selects the locomotion blend from bMoving, so an NPC IsoPlayer can
-            // otherwise slide while its next position is updated correctly.
-            invoke(body, "setVariable", new Class<?>[]{String.class, boolean.class}, "bMoving", true);
-            invoke(body, "setVariable", new Class<?>[]{String.class, boolean.class}, "bPathfind", false);
-            invoke(body, "setVariable", new Class<?>[]{String.class, boolean.class}, "bRunning", running);
             invoke(body, "setDirectionAngle", new Class<?>[]{float.class}, (float) Math.toDegrees(Math.atan2(dy, dx)));
-            invoke(body, "setMoving", new Class<?>[]{boolean.class}, true);
-            invoke(body, "setRunning", new Class<?>[]{boolean.class}, running);
-            invoke(body, "setAnimated", new Class<?>[]{boolean.class}, true);
-            // Generated IsoPlayer bodies are not in the normal local-player
-            // update list. MoveForward/moveUnmodded updates their position, but
-            // the animation state machine only advances through update().
+            invoke(body, "setVariable", new Class<?>[]{String.class, boolean.class}, "bPathfind", false);
+            // Give the base character one regular update for its housekeeping.
+            // Generated NPCs are deliberately not registered as player bodies,
+            // therefore the engine's input branch will not produce locomotion
+            // variables for us; animateLocomotion supplies them afterwards.
             try { body.getClass().getMethod("update").invoke(body); } catch (Throwable ignored) { }
+            animateLocomotion(id, body, true, running);
             // moveUnmodded writes nextX/nextY.  The normal IsoCell loop commits
             // them to x/y in postupdate(), but generated non-local IsoPlayers
             // are deliberately outside that loop.  Commit the bounded,
@@ -2138,6 +2138,38 @@ public final class OwnNpcBodyAdapter {
             invoke(body, "setVariable", new Class<?>[]{String.class, boolean.class}, "bRunning", false);
             invoke(body, "setMoving", new Class<?>[]{boolean.class}, false);
             invoke(body, "setRunning", new Class<?>[]{boolean.class}, false);
+            animateLocomotion(id, body, false, false);
+        }
+    }
+
+    /**
+     * Drives the stock B42 player animator through its public API.  This keeps
+     * the model on the engine's Bob_Walk/Bob_Run clips while coordinates are
+     * advanced by the collision-checked path service above.  It intentionally
+     * has no Lua involvement and is reusable for companions, A-Life and later
+     * factions that materialise an owned body.
+     */
+    private void animateLocomotion(String id, Object body, boolean moving, boolean running) {
+        String desired = moving ? (running ? "defaultRun" : "defaultWalk") : "Idle";
+        try {
+            invoke(body, "setVariable", new Class<?>[]{String.class, boolean.class}, "bMoving", moving);
+            invoke(body, "setVariable", new Class<?>[]{String.class, boolean.class}, "isMoving", moving);
+            invoke(body, "setVariable", new Class<?>[]{String.class, boolean.class}, "bRunning", running);
+            invoke(body, "setVariable", new Class<?>[]{String.class, boolean.class}, "isRunning", running);
+            invoke(body, "setVariable", new Class<?>[]{String.class, float.class}, "WalkSpeed",
+                    moving ? (running ? 1.18f : 0.82f) : 0f);
+            invoke(body, "setMoving", new Class<?>[]{boolean.class}, moving);
+            invoke(body, "setRunning", new Class<?>[]{boolean.class}, running);
+            invoke(body, "setAnimated", new Class<?>[]{boolean.class}, true);
+            Object animator = body.getClass().getMethod("getAdvancedAnimator").invoke(body);
+            if (animator == null) return;
+            if (!desired.equals(locomotionStates.put(id, desired))) {
+                animator.getClass().getMethod("setState", String.class).invoke(animator, desired);
+            }
+            animator.getClass().getMethod("update", float.class).invoke(animator, 1f);
+        } catch (Throwable ignored) {
+            // Rendering remains optional: a missing animation API must never
+            // prevent the shared movement service from reaching its destination.
         }
     }
 
