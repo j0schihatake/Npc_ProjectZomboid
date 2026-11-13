@@ -25,11 +25,15 @@ final class OwnNpcBodyType {
                     return new ByteBuddy()
                             .subclass(base,ConstructorStrategy.Default.IMITATE_SUPER_CLASS_PUBLIC)
                             .name(name)
-                            // B42 exposes isMoving through a read-only callback
-                            // to isPlayerMoving().  Our generated body has no
-                            // keyboard input, so provide the already computed
-                            // Java locomotion intent only for this subtype.
-                            .method(ElementMatchers.named("isPlayerMoving"))
+                            // B42's IsoGameCharacter.isMoving() deliberately
+                            // returns false for every IsoPlayer.  The player
+                            // animator's defaultWalk graph reads that method,
+                            // while input code also reads isPlayerMoving().
+                            // Our generated body has no keyboard input, so
+                            // provide the computed Java intent for both only
+                            // on this dedicated subtype.
+                            .method(ElementMatchers.named("isPlayerMoving")
+                                    .or(ElementMatchers.named("isMoving")))
                             .intercept(Advice.to(OwnNpcPlayerMotionHook.class)
                                     .wrap(SuperMethodCall.INSTANCE))
                             .method(ElementMatchers.named("updateLOS").or(ElementMatchers.named("updateAlpha")))
