@@ -274,7 +274,7 @@ public final class PersonalKnoxAPI {
             double y = ((Number) player.getClass().getMethod("getY").invoke(player)).doubleValue();
             double z = ((Number) player.getClass().getMethod("getZ").invoke(player)).doubleValue();
             ownLayer.followTarget(x, y, z);
-            ownLayer.refreshFollowTargets();
+            ownLayer.refreshStartingCompanionTargets();
             int moved = ownBodies.pulseStartingFollowers(ownLayer);
             if (!Double.isFinite(lastFollowPulseX) || Math.hypot(x - lastFollowPulseX, y - lastFollowPulseY) >= 1.0) {
                 lastFollowPulseX = x;

@@ -69,6 +69,14 @@ public final class OwnNpcLayerTest {
         assert Math.hypot(close.agent(closeIds[0]).targetX() - 10,
                 close.agent(closeIds[0]).targetY() - 10) > 0.5
                 : "A close follower must still move to its formation slot";
+        var restoredFollowers = new OwnNpcLayer();
+        var savedFollower = restoredFollowers.debugSpawn(1, 1, 0).agentId();
+        restoredFollowers.restore(OwnNpcCodec.decode(OwnNpcCodec.encode(restoredFollowers.agents())));
+        restoredFollowers.followTarget(40, 50, 0);
+        assert restoredFollowers.refreshStartingCompanionTargets() == 1
+                && restoredFollowers.orderOf(savedFollower) == OwnNpcOrder.FOLLOW
+                && restoredFollowers.agent(savedFollower).targetX() > 41
+                : "Saved starting followers restore FOLLOW and receive the current player target";
         var healer = new OwnNpcAgent("n4", "own", 0, 0, 0, 0, 0, 2,
                 new NpcState(50, 0.1, 0.1, 0.1, 0.5, false, false, NpcState.Role.GUARD, NpcState.Task.GUARD));
         layer.spawn(healer);

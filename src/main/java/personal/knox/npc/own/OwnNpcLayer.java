@@ -133,6 +133,34 @@ public final class OwnNpcLayer {
         return refreshed;
     }
 
+    /**
+     * Refreshes the directly spawned player party without depending on a
+     * scheduler order restored from an older save.  The persistent agent state
+     * already carries FOLLOW, while command orders are intentionally transient;
+     * treating that state as authoritative here prevents a restored companion
+     * from keeping its old spawn target forever.
+     */
+    public int refreshStartingCompanionTargets() {
+        var followers = new ArrayList<String>();
+        for (var agent : agents.values()) {
+            if (!agent.id().startsWith("debug#")) continue;
+            if (orderOf(agent.id()) == OwnNpcOrder.FOLLOW
+                    || agent.state().task() == personal.knox.npc.NpcState.Task.FOLLOW) {
+                followers.add(agent.id());
+                orders.put(agent.id(), OwnNpcOrder.FOLLOW);
+            }
+        }
+        for (int index = 0; index < followers.size(); index++) {
+            String id = followers.get(index);
+            var agent = agents.get(id);
+            double angle = 2 * Math.PI * index / Math.max(1, followers.size());
+            double radius = 2.0 + 0.8 * (index % 4);
+            agents.put(id, agent.withTarget(followX + Math.cos(angle) * radius,
+                    followY + Math.sin(angle) * radius));
+        }
+        return followers.size();
+    }
+
     public java.util.Map<String, Double> targetZMap() { return new LinkedHashMap<>(targetZ); }
 
     public void restoreTargetZ(java.util.Map<String, Double> values) {
