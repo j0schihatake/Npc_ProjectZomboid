@@ -1,10 +1,8 @@
 package personal.knox.npc.own;
 
 import java.lang.reflect.Field;
-import java.util.concurrent.Callable;
 import net.bytebuddy.implementation.bind.annotation.Argument;
 import net.bytebuddy.implementation.bind.annotation.RuntimeType;
-import net.bytebuddy.implementation.bind.annotation.SuperCall;
 import net.bytebuddy.implementation.bind.annotation.This;
 
 /**
@@ -37,10 +35,11 @@ final class OwnNpcMotionInput {
     static void clear() { ACTIVE.remove(); }
 
     @RuntimeType
-    public static Object getInputMoveVector(@This Object body, @Argument(0) Object result,
-            @SuperCall Callable<Object> superCall) throws Exception {
+    public static Object getInputMoveVector(@This Object body, @Argument(0) Object result) throws Exception {
         Intent intent = ACTIVE.get();
-        if (intent == null || intent.body() != body) return superCall.call();
+        // Generated bodies are never a human-controlled player. Outside the
+        // short AI update leave the engine-provided zero vector untouched.
+        if (intent == null || intent.body() != body) return result;
         VectorFields fields = VECTOR_FIELDS.get(result.getClass());
         fields.x().setFloat(result, intent.x());
         fields.y().setFloat(result, intent.y());
