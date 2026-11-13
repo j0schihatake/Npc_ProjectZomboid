@@ -36,12 +36,12 @@ public final class OwnNpcBodyAdapterTest {
                 double.class,double.class,double.class,double.class,double.class,double.class);
         method.setAccessible(true);
         var adapter=new OwnNpcBodyAdapter();var body=new Body();
-        method.invoke(adapter,"test",body,0d,0d,0d,0d,10d,0d);
-        assert Math.abs(body.angle-90)<0.001 && body.moving && body.y>0
-                : "Northward movement uses engine movement and degrees";
-        method.invoke(adapter,"test",body,0d,0d,0d,-10d,0d,0d);
+        method.invoke(adapter,"debug#1",body,0d,0d,0d,0d,10d,0d);
+        assert Math.abs(body.angle-90)<0.001 && body.moving && body.y>=0.54f
+                : "Starting companions use a bounded catch-up engine step and degrees";
+        method.invoke(adapter,"debug#1",body,0d,0d,0d,-10d,0d,0d);
         assert Math.abs(Math.abs(body.angle)-180)<0.001 : "Westward movement uses 180 degrees";
-        method.invoke(adapter,"test",body,0d,0d,0d,0d,0d,0d);
+        method.invoke(adapter,"debug#1",body,0d,0d,0d,0d,0d,0d);
         assert !body.moving && Math.abs(Math.abs(body.angle)-180)<0.001 : "Idle preserves facing";
         System.out.println("Body adapter movement: engine degrees and idle facing verified.");
         } catch (ReflectiveOperationException error) { throw new AssertionError(error); }

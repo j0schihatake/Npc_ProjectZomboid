@@ -227,7 +227,13 @@ function OwnNpc.install(adapters)
         local ok,err=pcall(saveState)
         if not ok then print("[PersonalKnox] Own-NPC save error: "..tostring(err)) end
     end)
-    Events.OnPlayerUpdate.Add(function()
+    -- Unlike Knox's dedicated IsoNpcPlayer, our safe B42 body adapter has no
+    -- custom engine update override.  OnPlayerUpdate is not emitted reliably
+    -- for every single-player simulation state (notably after closing an
+    -- interior), which left a visible companion frozen after the first pulse.
+    -- OnTick is the stable client game loop; tick() still rate-limits the body
+    -- motion to 250 ms and the strategic simulation to two seconds.
+    Events.OnTick.Add(function()
         local ok, err = pcall(tick)
         if not ok then print("[PersonalKnox] Own-NPC poll error: " .. tostring(err)) end
     end)
