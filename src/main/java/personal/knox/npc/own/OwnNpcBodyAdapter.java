@@ -2061,15 +2061,11 @@ public final class OwnNpcBodyAdapter {
             // usual movement path.  It follows the collision-checked waypoint
             // above; this is not a coordinate teleport.
             double distance = Math.hypot(dx, dy);
-            // Starting companions are driven by the lightweight 250 ms follow
-            // pulse, rather than by the engine's player update every frame.  A
-            // 0.14-tile step here made their top speed only ~0.56 tile/sec, so
-            // they could never keep pace with a walking player.  This remains a
-            // bounded engine move (not a position assignment): 0.55 tiles/pulse
-            // is roughly 2.2 tiles/sec and lets a separated companion catch up.
-            // Other body work retains the conservative step used by its normal
-            // budgeted synchronisation path.
-            double maxStep = 0.55;
+            // The follow bridge runs every 50 ms (100 ms at low FPS).  Keep the
+            // same walking pace as the former 0.55/250 ms pulse, but distribute
+            // it into small engine moves so the model blend does not visibly
+            // jump from formation point to formation point.
+            double maxStep = 0.11;
             float step = (float) Math.min(maxStep, distance);
             boolean moved = false;
             if (distance > 1e-6) {
