@@ -74,11 +74,17 @@ public final class OwnNpcBodyAdapter {
                 else other.add(agent);
             }
         }
+        // A direct party has at most four configured starting companions. They
+        // are the player-visible group, so never make the fourth companion
+        // miss an entire 50 ms pulse merely to reserve A-Life fairness.
+        // Non-starting bodies get one extra bounded slot when present.
+        int effectiveBudget = Math.max(budget,
+                Math.min(4, starting.size()) + (other.isEmpty() ? 0 : 1));
         int moved = 0;
         // A-Life and future factions must never starve behind a full starting
         // party. Reserve one of the bounded pulse slots for non-starting bodies
         // and round-robin both groups; direct companions still get the majority.
-        int startingAllowance = other.isEmpty() ? budget : Math.max(1, budget - 1);
+        int startingAllowance = Math.min(starting.size(), effectiveBudget);
         if (!starting.isEmpty()) {
             int start = startingLocomotionCursor % starting.size();
             int allowance = Math.min(startingAllowance, starting.size());
@@ -93,9 +99,9 @@ public final class OwnNpcBodyAdapter {
             }
             startingLocomotionCursor = (start + allowance) % starting.size();
         }
-        if (!other.isEmpty() && moved < budget) {
+        if (!other.isEmpty() && moved < effectiveBudget) {
             int start = locomotionCursor % other.size();
-            int allowance = Math.min(budget - moved, other.size());
+            int allowance = Math.min(effectiveBudget - moved, other.size());
             for (int offset = 0; offset < allowance; offset++) {
                 var agent = other.get((start + offset) % other.size());
                 Object body = bodies.get(agent.id());
