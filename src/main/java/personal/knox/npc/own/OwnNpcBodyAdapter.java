@@ -2186,14 +2186,20 @@ public final class OwnNpcBodyAdapter {
             invoke(body, "setVariable", new Class<?>[]{String.class, boolean.class}, "bPathfind", false);
             // Generated IsoPlayer bodies are not in the normal local-player
             // update list, so advance ordinary housekeeping explicitly.
+            // updateMovementFromInput reads the generated body's read-only
+            // isMoving callback.  Publish intent before that engine update.
+            OwnNpcAnimationIntent.setMoving(body, true);
             try { body.getClass().getMethod("update").invoke(body); } catch (Throwable ignored) { }
-            animateLocomotion(id, body, true, running);
             // moveUnmodded writes nextX/nextY.  The normal IsoCell loop commits
             // them to x/y in postupdate(), but generated non-local IsoPlayers
             // are deliberately outside that loop.  Commit the bounded,
             // collision-checked request here so following is real movement,
             // not only a rotating animation request.
             try { body.getClass().getMethod("postupdate").invoke(body); } catch (Throwable ignored) { }
+            // postupdate can restore the default idle graph for a non-local
+            // IsoPlayer.  Select the stock locomotion node afterwards so it
+            // remains active until the next movement pulse.
+            animateLocomotion(id, body, true, running);
             syncLiveBodyPosition(layer, id, body);
         } else {
             invoke(body, "setVariable", new Class<?>[]{String.class, boolean.class}, "bMoving", false);
