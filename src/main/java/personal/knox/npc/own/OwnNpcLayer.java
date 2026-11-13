@@ -17,6 +17,7 @@ public final class OwnNpcLayer {
     private final List<String> schedule = new ArrayList<>();
     private final Map<String, Double> lastNeedClock = new LinkedHashMap<>();
     private final ArrayDeque<OwnNpcEvent> pendingEvents = new ArrayDeque<>();
+    private final java.util.Set<String> followRetargetPending = new java.util.LinkedHashSet<>();
     private int cursor;
     private double needClock;
     private double followX, followY;
@@ -31,6 +32,22 @@ public final class OwnNpcLayer {
     public int count() { return agents.size(); }
     public OwnNpcAgent agent(String id) { return agents.get(id); }
     public List<OwnNpcAgent> agents() { return List.copyOf(agents.values()); }
+
+    /**
+     * Reconciles the persistent simulation snapshot with the actual engine
+     * body.  The renderer advances bodies between slow need/A-Life ticks; if
+     * that position is not fed back, a follower keeps navigating from its old
+     * spawn point and several companions can select the same destination.
+     */
+    public boolean syncBodyPosition(String id, double x, double y, double z) {
+        if (!Double.isFinite(x + y + z)) return false;
+        var agent = agents.get(id);
+        if (agent == null) return false;
+        if (Math.abs(agent.x() - x) < 0.001 && Math.abs(agent.y() - y) < 0.001
+                && Math.abs(agent.z() - z) < 0.001) return true;
+        agents.put(id, agent.moved(x, y, z));
+        return true;
+    }
 
     /** Catch up deferred need time for persistence only; normal body sync stays cheap. */
     public List<OwnNpcAgent> snapshotAgents() {
@@ -111,11 +128,17 @@ public final class OwnNpcLayer {
     /** Knox-style close/balanced/far formation presets, applied without world regeneration. */
     public void setFollowSpacing(String profile) {
         String value = profile == null ? "BALANCED" : profile.trim().toUpperCase(java.util.Locale.ROOT);
-        followSpacing = switch (value) {
+        double next = switch (value) {
             case "CLOSE" -> 1.5;
             case "FAR" -> 4.5;
             default -> 2.8;
         };
+        if (Math.abs(next - followSpacing) > 0.001) {
+            followSpacing = next;
+            // A changed user preference must be applied even when a companion
+            // was already comfortable at the former distance.
+            for (String id : schedule) if (orderOf(id) == OwnNpcOrder.FOLLOW) followRetargetPending.add(id);
+        }
     }
 
     private double formationRadius(int index) { return followSpacing + 0.35 * (index % 3); }
@@ -131,15 +154,21 @@ public final class OwnNpcLayer {
     private OwnNpcAgent refreshLooseFollowTarget(OwnNpcAgent agent, int index, int total) {
         long mixed = ((long) agent.id().hashCode() * 0x9E3779B97F4A7C15L) ^ (index * 0xBF58476D1CE4E5B9L);
         double unit = ((mixed >>> 11) & 0x1FFFFFL) / (double) 0x1FFFFF;
-        double radial = followSpacing * (0.55 + (((mixed >>> 33) & 0xFFFFL) / 65535.0) * 0.30);
+        // This is a personal comfort distance, not a parade slot.  Every
+        // companion retains its own side of the leader, but nobody is sent to
+        // a far outer formation ring after first reaching the player.
+        double radial = followSpacing * (0.38 + (((mixed >>> 33) & 0xFFFFL) / 65535.0) * 0.22);
         double dx = agent.x() - followX;
         double dy = agent.y() - followY;
         double distance = Math.hypot(dx, dy);
         double inner = Math.max(0.75, followSpacing * 0.34);
-        double outer = followSpacing * 1.45;
-        if (distance >= inner && distance <= outer) return agent.withTarget(agent.x(), agent.y());
-        double angle = distance < 1e-6 ? unit * 2 * Math.PI
-                : Math.atan2(dy, dx) + (unit - 0.5) * 0.82;
+        double outer = followSpacing * 1.10;
+        if (!followRetargetPending.remove(agent.id()) && distance >= inner && distance <= outer)
+            return agent.withTarget(agent.x(), agent.y());
+        // Pick a stable personal side of the leader even while far away.  A
+        // shared "approach from current direction" made a group that started
+        // in one room converge into the same doorway and cell.
+        double angle = unit * 2 * Math.PI;
         return agent.withTarget(followX + Math.cos(angle) * radial,
                 followY + Math.sin(angle) * radial);
     }

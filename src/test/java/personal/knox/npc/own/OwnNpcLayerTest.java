@@ -22,6 +22,12 @@ public final class OwnNpcLayerTest {
         var agent = new OwnNpcAgent("n1", "own", 0, 0, 0, 10, 0, 2, state);
         assert layer.spawn(agent).type() == OwnNpcEvent.Type.SPAWNED;
         assert layer.count() == 1;
+        assert layer.syncBodyPosition("n1", 2.25, 3.5, 0);
+        assert layer.agent("n1").x() == 2.25 && layer.agent("n1").y() == 3.5
+                && layer.agent("n1").targetX() == 10
+                : "Engine body position must update the simulation without losing the order";
+        assert !layer.syncBodyPosition("missing", 2, 3, 0)
+                : "Removed bodies cannot be resurrected by a late render pulse";
         layer.order("n1", OwnNpcOrder.FOLLOW, 10, 0);
         layer.followTarget(10, 0);
         var events = layer.tick(1, 8);
@@ -86,8 +92,8 @@ public final class OwnNpcLayerTest {
         restoredFollowers.setFollowSpacing("FAR");
         restoredFollowers.refreshStartingCompanionTargets();
         assert Math.hypot(restoredFollowers.agent(savedFollower).targetX() - 40,
-                restoredFollowers.agent(savedFollower).targetY() - 50) > closeRadius + 2
-                : "Follow spacing profiles keep independent close and far formation slots";
+                restoredFollowers.agent(savedFollower).targetY() - 50) > closeRadius + 0.8
+                : "Follow spacing profiles keep independent close and far comfort distances";
         var healer = new OwnNpcAgent("n4", "own", 0, 0, 0, 0, 0, 2,
                 new NpcState(50, 0.1, 0.1, 0.1, 0.5, false, false, NpcState.Role.GUARD, NpcState.Task.GUARD));
         layer.spawn(healer);

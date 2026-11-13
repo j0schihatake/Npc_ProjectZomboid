@@ -96,8 +96,10 @@ public final class OwnNpcBodyAdapter {
                 if (layer.orderOf(agent.id()) != OwnNpcOrder.FOLLOW) continue;
                 Object body = bodies.get(agent.id());
                 if (body == null) continue;
-                move(agent.id(), body, agent.x(), agent.y(), agent.z(),
-                        agent.targetX(), agent.targetY(), layer.targetZ(agent.id()));
+                var live = layer.agent(agent.id());
+                if (live == null) continue;
+                move(layer, live.id(), body, live.x(), live.y(), live.z(),
+                        live.targetX(), live.targetY(), layer.targetZ(live.id()));
                 moved++;
             }
             startingLocomotionCursor = (start + allowance) % starting.size();
@@ -109,8 +111,10 @@ public final class OwnNpcBodyAdapter {
                 var agent = other.get((start + offset) % other.size());
                 Object body = bodies.get(agent.id());
                 if (body == null) continue;
-                move(agent.id(), body, agent.x(), agent.y(), agent.z(),
-                        agent.targetX(), agent.targetY(), layer.targetZ(agent.id()));
+                var live = layer.agent(agent.id());
+                if (live == null) continue;
+                move(layer, live.id(), body, live.x(), live.y(), live.z(),
+                        live.targetX(), live.targetY(), layer.targetZ(live.id()));
                 moved++;
             }
             locomotionCursor = (start + allowance) % other.size();
@@ -255,7 +259,7 @@ public final class OwnNpcBodyAdapter {
                         || Math.abs(targetZ - agent.z()) > 0.4 || bodyDistance(body, agent.x(), agent.y()) > 0.05)
                         && agentIndex >= moveSkip && agentIndex < moveSkip + moveBudget) {
                     long moveStarted = System.nanoTime();
-                    move(agent.id(), body, agent.x(), agent.y(), agent.z(), tx, ty, targetZ);
+                    move(layer, agent.id(), body, agent.x(), agent.y(), agent.z(), tx, ty, targetZ);
                     moveNs += System.nanoTime() - moveStarted;
                 }
             }
@@ -2075,7 +2079,12 @@ public final class OwnNpcBodyAdapter {
         } catch (Throwable ignored) { return 0; }
     }
 
+    /** Legacy test bridge; runtime callers supply their layer to reconcile body position. */
     private void move(String id, Object body, double x, double y, double z, double tx, double ty, double targetZ) {
+        move(null, id, body, x, y, z, tx, ty, targetZ);
+    }
+
+    private void move(OwnNpcLayer layer, String id, Object body, double x, double y, double z, double tx, double ty, double targetZ) {
         double sx = tx, sy = ty;
         double bx = 0, by = 0;
         try {
@@ -2169,13 +2178,25 @@ public final class OwnNpcBodyAdapter {
             // collision-checked request here so following is real movement,
             // not only a rotating animation request.
             try { body.getClass().getMethod("postupdate").invoke(body); } catch (Throwable ignored) { }
+            syncLiveBodyPosition(layer, id, body);
         } else {
             invoke(body, "setVariable", new Class<?>[]{String.class, boolean.class}, "bMoving", false);
             invoke(body, "setVariable", new Class<?>[]{String.class, boolean.class}, "bRunning", false);
             invoke(body, "setMoving", new Class<?>[]{boolean.class}, false);
             invoke(body, "setRunning", new Class<?>[]{boolean.class}, false);
             animateLocomotion(id, body, false, false);
+            syncLiveBodyPosition(layer, id, body);
         }
+    }
+
+    private static void syncLiveBodyPosition(OwnNpcLayer layer, String id, Object body) {
+        if (layer == null) return;
+        try {
+            double x = ((Number) body.getClass().getMethod("getX").invoke(body)).doubleValue();
+            double y = ((Number) body.getClass().getMethod("getY").invoke(body)).doubleValue();
+            double z = ((Number) body.getClass().getMethod("getZ").invoke(body)).doubleValue();
+            layer.syncBodyPosition(id, x, y, z);
+        } catch (Throwable ignored) { }
     }
 
     /**
