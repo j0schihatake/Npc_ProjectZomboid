@@ -25,6 +25,10 @@ public final class OwnNpcBodyAdapter {
     public void setMatchPlayerClothes(boolean value) { matchPlayerClothes = value; }
 
     private final Map<String, PathState> pathCache = new HashMap<>();
+    // Traversal actions are asynchronous engine states.  Without this bounded
+    // guard an NPC re-issued climbOverFence on every follow pulse while the
+    // previous climb was still being processed.
+    private final Map<String, Long> traversalRetryAt = new HashMap<>();
     private final Map<String, Object> lootObjects = new HashMap<>();
     private final Map<String, double[]> lastAim = new HashMap<>();
     private final Map<String, String> holstered = new HashMap<>();
@@ -320,6 +324,7 @@ public final class OwnNpcBodyAdapter {
         pathRequests.removeWaypoint(id);
         pinnedBodies.remove(id);
         pathCache.remove(id);
+        traversalRetryAt.remove(id);
         pendingSetups.remove(id);
         dismantles.remove(id);
         if (body == null) return;
@@ -2402,9 +2407,11 @@ public final class OwnNpcBodyAdapter {
     }
 
     /** Starts a real B42 window/fence action at the next blocked edge. */
-    private static boolean tryEdgeTraversal(String id, Object body, Object cell,
+    private boolean tryEdgeTraversal(String id, Object body, Object cell,
             double x, double y, double z, double tx, double ty) {
         try {
+            long now = System.nanoTime();
+            if (isClimbing(body) || now < traversalRetryAt.getOrDefault(id, 0L)) return true;
             Object a = cell.getClass().getMethod("getGridSquare", int.class, int.class, int.class)
                     .invoke(cell, (int) x, (int) y, (int) z);
             Object b = cell.getClass().getMethod("getGridSquare", int.class, int.class, int.class)
@@ -2417,12 +2424,14 @@ public final class OwnNpcBodyAdapter {
                 if (!open && !locked) {
                     window.getClass().getMethod("ToggleWindow", Class.forName("zombie.characters.IsoGameCharacter"))
                             .invoke(window, body);
+                    traversalRetryAt.put(id, now + 1_000_000_000L);
                     System.out.println("[PersonalKnox][own-traversal] " + id + " open-window");
                     return true;
                 }
                 if (open) {
                     body.getClass().getMethod("climbThroughWindow", Class.forName("zombie.iso.objects.IsoWindow"))
                             .invoke(body, window);
+                    traversalRetryAt.put(id, now + 2_500_000_000L);
                     System.out.println("[PersonalKnox][own-traversal] " + id + " climb-window");
                     return true;
                 }
@@ -2433,11 +2442,17 @@ public final class OwnNpcBodyAdapter {
                 Object direction = directions.getMethod("cardinalFromAngle", float.class, float.class)
                         .invoke(null, (float) (tx - x), (float) (ty - y));
                 body.getClass().getMethod("climbOverFence", directions).invoke(body, direction);
+                traversalRetryAt.put(id, now + 2_500_000_000L);
                 System.out.println("[PersonalKnox][own-traversal] " + id + " climb-fence");
                 return true;
             }
         } catch (Throwable ignored) { }
         return false;
+    }
+
+    private static boolean isClimbing(Object body) {
+        try { return (boolean) body.getClass().getMethod("isClimbing").invoke(body); }
+        catch (Throwable ignored) { return false; }
     }
 
     /** Uses a sheet rope at the current square before falling back to stairs. */
