@@ -14,6 +14,9 @@ public final class OwnNpcBodyAdapter {
     // locomotion controller can advance the real B42 animation graph without
     // repeatedly resetting a blend on every 50 ms pulse.
     private final Map<String, String> locomotionStates = new HashMap<>();
+    // One diagnostic per body/state only.  Animation failures must be visible
+    // during development without turning a per-frame failure into log I/O.
+    private final Map<String, String> locomotionDiagnostics = new HashMap<>();
     private final java.util.Set<String> pinnedBodies = new HashSet<>();
     private final Map<String, NpcIdentity> identities = new HashMap<>();
     private record PathState(double tx, double ty, java.util.List<OwnNpcPathfinder.Point> points, int index) { }
@@ -308,6 +311,7 @@ public final class OwnNpcBodyAdapter {
     private void removeBody(String id) {
         Object body = bodies.remove(id);
         locomotionStates.remove(id);
+        locomotionDiagnostics.remove(id);
         pathRequests.remove(id);
         pathRequests.removeWaypoint(id);
         pinnedBodies.remove(id);
@@ -2210,12 +2214,24 @@ public final class OwnNpcBodyAdapter {
                     String clipName = running ? "Bob_Run" : "Bob_Walk";
                     player.getClass().getMethod("play", String.class, boolean.class)
                             .invoke(player, clipName, true);
+                    Object selected = player.getClass().getMethod("getAnimationClip").invoke(player);
+                    if (selected == null) {
+                        reportLocomotionDiagnostic(id, "clip-not-selected:" + clipName);
+                    }
                 }
                 player.getClass().getMethod("Update").invoke(player);
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable error) {
+            reportLocomotionDiagnostic(id, error.getClass().getSimpleName() + ":"
+                    + String.valueOf(error.getMessage()));
             // Rendering remains optional: a missing animation API must never
             // prevent the shared movement service from reaching its destination.
+        }
+    }
+
+    private void reportLocomotionDiagnostic(String id, String detail) {
+        if (!detail.equals(locomotionDiagnostics.put(id, detail))) {
+            System.out.println("[PersonalKnox][own-animation] " + id + " " + detail);
         }
     }
 
