@@ -546,7 +546,10 @@ function Tests.run(player)
         if not api:ownAlifeMaterializeSquad(player, "move-test") then return false end
         api:ownDebugBodySync()
         local before = api:ownBodyPosition(id)
-        for i = 1, 10 do api:ownFollowPulse(player) end
+        -- Non-party A-Life bodies are round-robin behind the visible party.
+        -- Cover more than one complete bounded rotation rather than assuming
+        -- that this freshly promoted representative owns the first slot.
+        for i = 1, 32 do api:ownFollowPulse(player) end
         local after = api:ownBodyPosition(id)
         local moving = api:ownBodyMoving(id)
         print("[PersonalKnox][ingame-test][alife-moves] before=" .. tostring(before)
