@@ -2098,6 +2098,12 @@ public final class OwnNpcBodyAdapter {
             // update list. MoveForward/moveUnmodded updates their position, but
             // the animation state machine only advances through update().
             try { body.getClass().getMethod("update").invoke(body); } catch (Throwable ignored) { }
+            // moveUnmodded writes nextX/nextY.  The normal IsoCell loop commits
+            // them to x/y in postupdate(), but generated non-local IsoPlayers
+            // are deliberately outside that loop.  Commit the bounded,
+            // collision-checked request here so following is real movement,
+            // not only a rotating animation request.
+            try { body.getClass().getMethod("postupdate").invoke(body); } catch (Throwable ignored) { }
         } else {
             invoke(body, "setVariable", new Class<?>[]{String.class, boolean.class}, "bMoving", false);
             invoke(body, "setMoving", new Class<?>[]{boolean.class}, false);
