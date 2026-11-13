@@ -653,8 +653,23 @@ public final class OwnNpcBodyAdapter {
                     +" alpha="+body.getClass().getMethod("getAlpha",int.class).invoke(body,0)
                     +" targetAlpha="+body.getClass().getMethod("getTargetAlpha",int.class).invoke(body,0)
                     +" angle="+body.getClass().getMethod("getDirectionAngle").invoke(body)
+                    +" anim="+animationDiagnostic(body)
                     +" bodyXYZ="+body.getClass().getMethod("getX").invoke(body)+","+body.getClass().getMethod("getY").invoke(body)+","+body.getClass().getMethod("getZ").invoke(body);
         } catch(Exception error) { return "id="+id+" inspect_error="+error.getClass().getSimpleName(); }
+    }
+
+    /** Read-only B42 animation probe used to diagnose visual movement safely. */
+    private String animationDiagnostic(Object body) {
+        try {
+            Object animator = body.getClass().getMethod("getAdvancedAnimator").invoke(body);
+            String state = animator == null ? "none" : String.valueOf(animator.getClass()
+                    .getMethod("getCurrentStateName").invoke(animator));
+            Object player = body.getClass().getMethod("getAnimationPlayer").invoke(body);
+            if (player == null) return "state=" + state + ",clip=none";
+            Object clip = player.getClass().getMethod("getAnimationClip").invoke(player);
+            String clipName = clip == null ? "none" : String.valueOf(clip.getClass().getField("name").get(clip));
+            return "state=" + state + ",clip=" + clipName;
+        } catch (Throwable ignored) { return "unavailable"; }
     }
 
     private static Object currentCell() throws ReflectiveOperationException {
