@@ -2092,6 +2092,7 @@ public final class OwnNpcBodyAdapter {
             bx = ((Number) body.getClass().getMethod("getX").invoke(body)).doubleValue();
             by = ((Number) body.getClass().getMethod("getY").invoke(body)).doubleValue();
             if (Math.abs(targetZ - z) > 0.4) {
+                if (tryVerticalTraversal(id, body, cell, bx, by, z, targetZ)) return;
                 double[] stair = findStairs(cell, bx, by, z);
                 if (stair != null) {
                     if (Math.hypot(stair[0] - bx, stair[1] - by) < 0.9) {
@@ -2104,6 +2105,10 @@ public final class OwnNpcBodyAdapter {
                 }
             }
             if (!passable(cell, bx, by, z, tx, ty)) {
+                // Start the engine's own traversal state instead of moving the
+                // body across a blocked edge ourselves.  The next pulses wait
+                // for that state to complete, just like a player action.
+                if (tryEdgeTraversal(id, body, cell, bx, by, z, tx, ty)) return;
                 var step = pathStep(id, cell, bx, by, z, tx, ty);
                 if (step != null) {
                     sx = step[0];
@@ -2113,13 +2118,24 @@ public final class OwnNpcBodyAdapter {
                 } else if (passable(cell, bx, by, z, bx, y)) {
                     sx = bx;
                 } else {
-                    String obstacle = startDismantle(id, tx, ty);
+                    // A locked door usually belongs to the current square,
+                    // not its destination.  Check both sides before giving up.
+                    String obstacle = startDismantle(id, bx, by);
+                    if (obstacle.isEmpty()) obstacle = startDismantle(id, tx, ty);
                     if (!obstacle.isEmpty())
                         System.out.println("[PersonalKnox][own-dismantle] " + id + " start " + obstacle);
                     invoke(body, "setMoving", new Class<?>[]{boolean.class}, false);
                     return;
                 }
             }
+        } catch (Throwable ignored) { }
+        // A* may have selected a window or fence waypoint that differs from
+        // the final leader destination.  Execute that edge action before any
+        // physical step so a route cannot clip through its first obstacle.
+        try {
+            Object waypointCell = currentCell();
+            if (!passable(waypointCell, bx, by, z, sx, sy)
+                    && tryEdgeTraversal(id, body, waypointCell, bx, by, z, sx, sy)) return;
         } catch (Throwable ignored) { }
         if (Math.hypot(tx - sx, ty - sy) < 1.5 && Math.abs(targetZ - z) > 0.4) {
             z = targetZ;
@@ -2277,9 +2293,12 @@ public final class OwnNpcBodyAdapter {
                         }
                     }
                     public boolean canStep(int fx, int fy, int tx2, int ty2) {
-                        return passable2(cell, fx, fy, (int) z, tx2, ty2);
+                        return passable2(cell, fx, fy, (int) z, tx2, ty2)
+                                || edgeTraversalKind(cell, fx, fy, (int) z, tx2, ty2) != null;
                     }
-                    public OwnNpcTraversal.Kind traversalAt(int x, int y) { return null; }
+                    public OwnNpcTraversal.Kind traversalAt(int x, int y) {
+                        return edgeTraversalKind(cell, x - 1, y, (int) z, x, y);
+                    }
                 };
                 var points = OwnNpcPathfinder.find((int) bx, (int) by, (int) tx, (int) ty,
                         new OwnNpcTraversalGrid(world), 128);
@@ -2342,6 +2361,90 @@ public final class OwnNpcBodyAdapter {
         } catch (Throwable ignored) {
             return false;
         }
+    }
+
+    /** Classifies one blocked world edge for bounded A* routing. */
+    private static OwnNpcTraversal.Kind edgeTraversalKind(Object cell, int fx, int fy, int z, int tx, int ty) {
+        try {
+            Object a = cell.getClass().getMethod("getGridSquare", int.class, int.class, int.class)
+                    .invoke(cell, fx, fy, z);
+            Object b = cell.getClass().getMethod("getGridSquare", int.class, int.class, int.class)
+                    .invoke(cell, tx, ty, z);
+            if (a == null || b == null) return null;
+            Object window = a.getClass().getMethod("getWindowTo", b.getClass()).invoke(a, b);
+            if (window != null) return OwnNpcTraversal.Kind.WINDOW;
+            Object hoppable = a.getClass().getMethod("getHoppableTo", b.getClass()).invoke(a, b);
+            return hoppable == null ? null : OwnNpcTraversal.Kind.HIGH_FENCE;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    /** Starts a real B42 window/fence action at the next blocked edge. */
+    private static boolean tryEdgeTraversal(String id, Object body, Object cell,
+            double x, double y, double z, double tx, double ty) {
+        try {
+            Object a = cell.getClass().getMethod("getGridSquare", int.class, int.class, int.class)
+                    .invoke(cell, (int) x, (int) y, (int) z);
+            Object b = cell.getClass().getMethod("getGridSquare", int.class, int.class, int.class)
+                    .invoke(cell, (int) tx, (int) ty, (int) z);
+            if (a == null || b == null) return false;
+            Object window = a.getClass().getMethod("getWindowTo", b.getClass()).invoke(a, b);
+            if (window != null) {
+                boolean open = (boolean) window.getClass().getMethod("isOpen").invoke(window);
+                boolean locked = (boolean) window.getClass().getMethod("isLocked").invoke(window);
+                if (!open && !locked) {
+                    window.getClass().getMethod("ToggleWindow", Class.forName("zombie.characters.IsoGameCharacter"))
+                            .invoke(window, body);
+                    System.out.println("[PersonalKnox][own-traversal] " + id + " open-window");
+                    return true;
+                }
+                if (open) {
+                    body.getClass().getMethod("climbThroughWindow", Class.forName("zombie.iso.objects.IsoWindow"))
+                            .invoke(body, window);
+                    System.out.println("[PersonalKnox][own-traversal] " + id + " climb-window");
+                    return true;
+                }
+            }
+            Object hoppable = a.getClass().getMethod("getHoppableTo", b.getClass()).invoke(a, b);
+            if (hoppable != null) {
+                Class<?> directions = Class.forName("zombie.iso.IsoDirections");
+                Object direction = directions.getMethod("cardinalFromAngle", float.class, float.class)
+                        .invoke(null, (float) (tx - x), (float) (ty - y));
+                body.getClass().getMethod("climbOverFence", directions).invoke(body, direction);
+                System.out.println("[PersonalKnox][own-traversal] " + id + " climb-fence");
+                return true;
+            }
+        } catch (Throwable ignored) { }
+        return false;
+    }
+
+    /** Uses a sheet rope at the current square before falling back to stairs. */
+    private static boolean tryVerticalTraversal(String id, Object body, Object cell,
+            double x, double y, double z, double targetZ) {
+        try {
+            Object square = cell.getClass().getMethod("getGridSquare", int.class, int.class, int.class)
+                    .invoke(cell, (int) x, (int) y, (int) z);
+            if (square == null) return false;
+            if (targetZ < z) {
+                boolean canDown = (boolean) body.getClass().getMethod("canClimbDownSheetRopeInCurrentSquare")
+                        .invoke(body);
+                if (canDown) {
+                    body.getClass().getMethod("climbDown").invoke(body);
+                    System.out.println("[PersonalKnox][own-traversal] " + id + " climb-rope-down");
+                    return true;
+                }
+            } else {
+                boolean canUp = (boolean) body.getClass().getMethod("canClimbSheetRope",
+                        Class.forName("zombie.iso.IsoGridSquare")).invoke(body, square);
+                if (canUp) {
+                    body.getClass().getMethod("climb").invoke(body);
+                    System.out.println("[PersonalKnox][own-traversal] " + id + " climb-rope-up");
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) { }
+        return false;
     }
 
     private static boolean passable(Object cell, double x0, double y0, double z0, double x1, double y1) {
