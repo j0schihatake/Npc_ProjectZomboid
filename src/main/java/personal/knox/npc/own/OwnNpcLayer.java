@@ -89,7 +89,7 @@ public final class OwnNpcLayer {
         }
         agents.clear();agents.putAll(validated);
         schedule.clear();schedule.addAll(validated.keySet());
-        orders.clear();targetZ.clear();lastNeedClock.clear();pendingEvents.clear();
+        orders.clear();targetZ.clear();followLeaders.clear();lastNeedClock.clear();pendingEvents.clear();
         cursor=0;needClock=0;followX=0;followY=0;
         for(var agent : restored) {
             lastNeedClock.put(agent.id(),0.0);
@@ -99,6 +99,7 @@ public final class OwnNpcLayer {
 
     public OwnNpcEvent order(String id, OwnNpcOrder order, double tx, double ty) {
         if (order == null) throw new IllegalArgumentException("Missing order");
+        followLeaders.remove(id);
         var event = order(id, tx, ty);
         orders.put(id, order);
         var agent = agents.get(id);
@@ -125,7 +126,7 @@ public final class OwnNpcLayer {
         targetZ.put("__follow__", z);
     }
 
-    /** Knox-style close/balanced/far formation presets, applied without world regeneration. */
+    /** Knox-style close/balanced/far companion comfort distance, applied without world regeneration. */
     public void setFollowSpacing(String profile) {
         String value = profile == null ? "BALANCED" : profile.trim().toUpperCase(java.util.Locale.ROOT);
         double next = switch (value) {
@@ -141,36 +142,22 @@ public final class OwnNpcLayer {
         }
     }
 
-    private double formationRadius(int index) { return followSpacing + 0.35 * (index % 3); }
-
     /**
-     * Loose following rather than a parade formation. A distant NPC approaches
-     * the leader from its own direction with a small personal deviation; an NPC
-     * already in the comfort band keeps its actual place instead of correcting
-     * toward a slot on every pulse. Only an NPC piled onto the leader is given a
-     * stable dispersal point. This makes companions look like individuals near
-     * the player while preserving bounded separation and deterministic saves.
+     * Every companion follows the leader, rather than a named slot in a
+     * formation.  Once close enough it keeps the place it naturally reached;
+     * the game's collision system, doors and local combat then determine where
+     * individuals stand.  This deliberately never sends a returned companion
+     * back out to an artificial ring around the leader.
      */
-    private OwnNpcAgent refreshLooseFollowTarget(OwnNpcAgent agent, int index, int total) {
-        long mixed = ((long) agent.id().hashCode() * 0x9E3779B97F4A7C15L) ^ (index * 0xBF58476D1CE4E5B9L);
-        double unit = ((mixed >>> 11) & 0x1FFFFFL) / (double) 0x1FFFFF;
-        // This is a personal comfort distance, not a parade slot.  Every
-        // companion retains its own side of the leader, but nobody is sent to
-        // a far outer formation ring after first reaching the player.
-        double radial = followSpacing * (0.38 + (((mixed >>> 33) & 0xFFFFL) / 65535.0) * 0.22);
-        double dx = agent.x() - followX;
-        double dy = agent.y() - followY;
-        double distance = Math.hypot(dx, dy);
-        double inner = Math.max(0.75, followSpacing * 0.34);
-        double outer = followSpacing * 1.10;
-        if (!followRetargetPending.remove(agent.id()) && distance >= inner && distance <= outer)
+    private OwnNpcAgent refreshLeaderFollowTarget(OwnNpcAgent agent) {
+        followRetargetPending.remove(agent.id());
+        var leader = agents.get(followLeaders.get(agent.id()));
+        double leaderX = leader == null ? followX : leader.x();
+        double leaderY = leader == null ? followY : leader.y();
+        double distance = Math.hypot(agent.x() - leaderX, agent.y() - leaderY);
+        if (distance <= Math.max(0.75, followSpacing))
             return agent.withTarget(agent.x(), agent.y());
-        // Pick a stable personal side of the leader even while far away.  A
-        // shared "approach from current direction" made a group that started
-        // in one room converge into the same doorway and cell.
-        double angle = unit * 2 * Math.PI;
-        return agent.withTarget(followX + Math.cos(angle) * radial,
-                followY + Math.sin(angle) * radial);
+        return agent.withTarget(leaderX, leaderY);
     }
 
     /**
@@ -181,12 +168,11 @@ public final class OwnNpcLayer {
      */
     public int refreshFollowTargets() {
         int refreshed = 0;
-        for (int index = 0; index < schedule.size(); index++) {
-            String id = schedule.get(index);
+        for (String id : schedule) {
             if (orderOf(id) != OwnNpcOrder.FOLLOW) continue;
             var agent = agents.get(id);
             if (agent == null) continue;
-            agents.put(id, refreshLooseFollowTarget(agent, index, schedule.size()));
+            agents.put(id, refreshLeaderFollowTarget(agent));
             refreshed++;
         }
         return refreshed;
@@ -209,13 +195,24 @@ public final class OwnNpcLayer {
                 orders.put(agent.id(), OwnNpcOrder.FOLLOW);
             }
         }
-        for (int index = 0; index < followers.size(); index++) {
-            String id = followers.get(index);
+        for (String id : followers) {
             var agent = agents.get(id);
-            agents.put(id, refreshLooseFollowTarget(agent, index, followers.size()));
+            agents.put(id, refreshLeaderFollowTarget(agent));
         }
         return followers.size();
     }
+
+    /** Makes an NPC accompany a materialised squad leader without using the player follow target. */
+    public void followLeader(String id, String leaderId) {
+        if (id == null || leaderId == null || id.equals(leaderId)
+                || !agents.containsKey(id) || !agents.containsKey(leaderId))
+            throw new IllegalArgumentException("Invalid squad leader relation");
+        var leader = agents.get(leaderId);
+        order(id, OwnNpcOrder.FOLLOW, leader.x(), leader.y());
+        followLeaders.put(id, leaderId);
+    }
+
+    public String followLeaderOf(String id) { return followLeaders.getOrDefault(id, ""); }
 
     public java.util.Map<String, Double> targetZMap() { return new LinkedHashMap<>(targetZ); }
 
@@ -226,6 +223,10 @@ public final class OwnNpcLayer {
     }
 
     public double targetZ(String id) {
+        if (orderOf(id) == OwnNpcOrder.FOLLOW) {
+            var leader = agents.get(followLeaders.get(id));
+            if (leader != null) return leader.z();
+        }
         if (orderOf(id) == OwnNpcOrder.FOLLOW && targetZ.containsKey("__follow__"))
             return targetZ.get("__follow__");
         return targetZ.getOrDefault(id, targetZ.getOrDefault("__follow__", 0.0));
@@ -299,6 +300,8 @@ public final class OwnNpcLayer {
     }
 
     private final java.util.Map<String, double[]> groupMissions = new java.util.HashMap<>();
+    /** follower id -> live leader id; transient and rebuilt when groups are promoted. */
+    private final java.util.Map<String, String> followLeaders = new java.util.HashMap<>();
     private final java.util.Map<String, String> professions = new java.util.HashMap<>();
     private final java.util.Map<String, java.util.LinkedHashSet<String>> professionSets = new java.util.HashMap<>();
     private int baseFood = 0;
@@ -868,6 +871,7 @@ public final class OwnNpcLayer {
         if(agent==null) throw new IllegalArgumentException("Unknown agent");
         int index=schedule.indexOf(id);
         agents.remove(id);schedule.remove(index);
+        followLeaders.remove(id); followLeaders.entrySet().removeIf(entry -> entry.getValue().equals(id));
         orders.remove(id);targetZ.remove(id);lastNeedClock.remove(id);
         pendingEvents.removeIf(event -> event.agentId().equals(id));
         if(index<cursor) cursor--;
@@ -894,8 +898,7 @@ public final class OwnNpcLayer {
             var agent=agents.get(id);
             var order = orders.getOrDefault(agent.id(), OwnNpcOrder.HOLD);
             if (order == OwnNpcOrder.FOLLOW) {
-                int formationIndex = schedule.indexOf(id);
-                agent = refreshLooseFollowTarget(agent, formationIndex, schedule.size());
+                agent = refreshLeaderFollowTarget(agent);
                 double targetX = agent.targetX(), targetY = agent.targetY();
                 double targetDistance = Math.hypot(targetX - agent.x(), targetY - agent.y());
                 agent = targetDistance > 0.6 ? agent : agent.withTarget(agent.x(), agent.y());

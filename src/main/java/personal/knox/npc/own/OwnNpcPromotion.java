@@ -24,11 +24,15 @@ public final class OwnNpcPromotion {
             double offsetY = (((i - 1) / 4) % 4) * 0.9;
             layer.spawn(new OwnNpcAgent(id, group.factionId(), group.x() + offsetX, group.y() + offsetY, 0,
                     group.x() + offsetX, group.y() + offsetY, 2, state));
-            if (group.id().startsWith("own-faction")) {
+            if (group.id().startsWith("own-faction") && i == 1) {
                 double[] mission = layer.groupMission(group.id());
-                double patrolX = mission != null ? mission[0] + offsetX : group.x() + offsetX + (i % 2 == 0 ? 5 : -5);
-                double patrolY = mission != null ? mission[1] + offsetY : group.y() + offsetY + (i % 3 == 0 ? 4 : -4);
+                double patrolX = mission != null ? mission[0] : group.x() + 5;
+                double patrolY = mission != null ? mission[1] : group.y() + 4;
                 layer.order(id, OwnNpcOrder.GUARD, patrolX, patrolY);
+            } else if (group.id().startsWith("own-faction")) {
+                // Visible A-Life members accompany their moving leader instead
+                // of receiving a precomputed formation or scattered patrols.
+                layer.followLeader(id, group.id() + "#1");
             }
             created++;
         }
