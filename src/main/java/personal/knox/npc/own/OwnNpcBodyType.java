@@ -1,8 +1,10 @@
 package personal.knox.npc.own;
 
 import net.bytebuddy.ByteBuddy;
+import net.bytebuddy.asm.Advice;
 import net.bytebuddy.dynamic.loading.ClassLoadingStrategy;
 import net.bytebuddy.dynamic.scaffold.subclass.ConstructorStrategy;
+import net.bytebuddy.implementation.SuperMethodCall;
 import net.bytebuddy.implementation.StubMethod;
 import net.bytebuddy.matcher.ElementMatchers;
 
@@ -23,6 +25,13 @@ final class OwnNpcBodyType {
                     return new ByteBuddy()
                             .subclass(base,ConstructorStrategy.Default.IMITATE_SUPER_CLASS_PUBLIC)
                             .name(name)
+                            // B42 exposes isMoving through a read-only callback
+                            // to isPlayerMoving().  Our generated body has no
+                            // keyboard input, so provide the already computed
+                            // Java locomotion intent only for this subtype.
+                            .method(ElementMatchers.named("isPlayerMoving"))
+                            .intercept(Advice.to(OwnNpcPlayerMotionHook.class)
+                                    .wrap(SuperMethodCall.INSTANCE))
                             .method(ElementMatchers.named("updateLOS").or(ElementMatchers.named("updateAlpha")))
                             .intercept(StubMethod.INSTANCE)
                             .make()

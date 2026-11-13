@@ -319,6 +319,7 @@ public final class OwnNpcBodyAdapter {
         pendingSetups.remove(id);
         dismantles.remove(id);
         if (body == null) return;
+        OwnNpcAnimationIntent.unregister(body);
         call(body, "removeFromWorld");
         call(body, "removeFromSquare");
     }
@@ -1537,6 +1538,7 @@ public final class OwnNpcBodyAdapter {
         }
         if (ctor == null) throw new IllegalStateException("No IsoPlayer constructor");
         Object body = ctor.newInstance(cell, desc, sx, sy, sz);
+        OwnNpcAnimationIntent.register(body);
         // The IsoPlayer constructor takes integer square coordinates (B42);
         // place the body at the exact fractional spot so a 0.9-spaced
         // formation does not collapse into one shared square.
@@ -2186,6 +2188,7 @@ public final class OwnNpcBodyAdapter {
     private void animateLocomotion(String id, Object body, boolean moving, boolean running) {
         String desired = moving ? (running ? "defaultRun" : "defaultWalk") : "Idle";
         try {
+            OwnNpcAnimationIntent.setMoving(body, moving);
             invoke(body, "setVariable", new Class<?>[]{String.class, boolean.class}, "bMoving", moving);
             invoke(body, "setVariable", new Class<?>[]{String.class, boolean.class}, "bRunning", running);
             invoke(body, "setVariable", new Class<?>[]{String.class, boolean.class}, "isRunning", running);
