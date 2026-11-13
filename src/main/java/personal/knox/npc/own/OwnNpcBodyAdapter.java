@@ -46,6 +46,7 @@ public final class OwnNpcBodyAdapter {
     private int syncBudgetMs = 8;
     private int syncCursor;
     private int locomotionCursor;
+    private int startingLocomotionCursor;
     private long lastZombieAggro;
     private boolean preferRussianNames = false;
     private final Map<String, DismantleTask> dismantles = new HashMap<>();
@@ -74,13 +75,23 @@ public final class OwnNpcBodyAdapter {
             }
         }
         int moved = 0;
-        for (var agent : starting) {
-            if (moved >= budget || layer.orderOf(agent.id()) != OwnNpcOrder.FOLLOW) continue;
-            Object body = bodies.get(agent.id());
-            if (body == null) continue;
-            move(agent.id(), body, agent.x(), agent.y(), agent.z(),
-                    agent.targetX(), agent.targetY(), layer.targetZ(agent.id()));
-            moved++;
+        // A-Life and future factions must never starve behind a full starting
+        // party. Reserve one of the bounded pulse slots for non-starting bodies
+        // and round-robin both groups; direct companions still get the majority.
+        int startingAllowance = other.isEmpty() ? budget : Math.max(1, budget - 1);
+        if (!starting.isEmpty()) {
+            int start = startingLocomotionCursor % starting.size();
+            int allowance = Math.min(startingAllowance, starting.size());
+            for (int offset = 0; offset < allowance; offset++) {
+                var agent = starting.get((start + offset) % starting.size());
+                if (layer.orderOf(agent.id()) != OwnNpcOrder.FOLLOW) continue;
+                Object body = bodies.get(agent.id());
+                if (body == null) continue;
+                move(agent.id(), body, agent.x(), agent.y(), agent.z(),
+                        agent.targetX(), agent.targetY(), layer.targetZ(agent.id()));
+                moved++;
+            }
+            startingLocomotionCursor = (start + allowance) % starting.size();
         }
         if (!other.isEmpty() && moved < budget) {
             int start = locomotionCursor % other.size();
@@ -2104,8 +2115,9 @@ public final class OwnNpcBodyAdapter {
             boolean running = Math.hypot(tx - bx, ty - by) > 5.0;
             double maxStep = running ? 0.19 : 0.11;
             float step = (float) Math.min(maxStep, distance);
-            boolean moved = false;
-            if (distance > 1e-6) {
+            boolean nativeMoved = driveNativeLocomotion(body, (float) (dx / distance), (float) (dy / distance), running);
+            boolean moved = nativeMoved;
+            if (!moved && distance > 1e-6) {
                 try {
                     body.getClass().getMethod("moveUnmodded", float.class, float.class)
                             .invoke(body, (float) (dx / distance * step), (float) (dy / distance * step));
@@ -2121,11 +2133,11 @@ public final class OwnNpcBodyAdapter {
             }
             invoke(body, "setDirectionAngle", new Class<?>[]{float.class}, (float) Math.toDegrees(Math.atan2(dy, dx)));
             invoke(body, "setVariable", new Class<?>[]{String.class, boolean.class}, "bPathfind", false);
-            // Give the base character one regular update for its housekeeping.
-            // Generated NPCs are deliberately not registered as player bodies,
-            // therefore the engine's input branch will not produce locomotion
-            // variables for us; animateLocomotion supplies them afterwards.
-            try { body.getClass().getMethod("update").invoke(body); } catch (Throwable ignored) { }
+            // The compatibility branch still needs a normal update; the native
+            // branch above already performed it with a temporary AI input.
+            if (!nativeMoved) {
+                try { body.getClass().getMethod("update").invoke(body); } catch (Throwable ignored) { }
+            }
             animateLocomotion(id, body, true, running);
             // moveUnmodded writes nextX/nextY.  The normal IsoCell loop commits
             // them to x/y in postupdate(), but generated non-local IsoPlayers
@@ -2142,6 +2154,29 @@ public final class OwnNpcBodyAdapter {
         }
     }
 
+    /** Executes one stock IsoPlayer locomotion update with a private AI input. */
+    private boolean driveNativeLocomotion(Object body, float worldX, float worldY, boolean running) {
+        if (!Float.isFinite(worldX) || !Float.isFinite(worldY)) return false;
+        // IsoPlayer turns controller axes into world coordinates as
+        // (y+x, y-x); invert that transform before entering the engine.
+        float inputX = (worldX - worldY) * 0.5f;
+        float inputY = (worldX + worldY) * 0.5f;
+        try {
+            OwnNpcMotionInput.begin(body, inputX, inputY);
+            body.getClass().getMethod("setNpc", boolean.class).invoke(body, false);
+            body.getClass().getMethod("setRunning", boolean.class).invoke(body, running);
+            body.getClass().getMethod("update").invoke(body);
+            body.getClass().getMethod("postupdate").invoke(body);
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        } finally {
+            try { body.getClass().getMethod("setNpc", boolean.class).invoke(body, true); }
+            catch (Throwable ignored) { }
+            OwnNpcMotionInput.clear();
+        }
+    }
+
     /**
      * Drives the stock B42 player animator through its public API.  This keeps
      * the model on the engine's Bob_Walk/Bob_Run clips while coordinates are
@@ -2153,7 +2188,6 @@ public final class OwnNpcBodyAdapter {
         String desired = moving ? (running ? "defaultRun" : "defaultWalk") : "Idle";
         try {
             invoke(body, "setVariable", new Class<?>[]{String.class, boolean.class}, "bMoving", moving);
-            invoke(body, "setVariable", new Class<?>[]{String.class, boolean.class}, "isMoving", moving);
             invoke(body, "setVariable", new Class<?>[]{String.class, boolean.class}, "bRunning", running);
             invoke(body, "setVariable", new Class<?>[]{String.class, boolean.class}, "isRunning", running);
             invoke(body, "setVariable", new Class<?>[]{String.class, float.class}, "WalkSpeed",
