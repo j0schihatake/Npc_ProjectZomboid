@@ -3,7 +3,6 @@ package personal.knox.npc.own;
 import net.bytebuddy.ByteBuddy;
 import net.bytebuddy.dynamic.loading.ClassLoadingStrategy;
 import net.bytebuddy.dynamic.scaffold.subclass.ConstructorStrategy;
-import net.bytebuddy.implementation.MethodDelegation;
 import net.bytebuddy.implementation.StubMethod;
 import net.bytebuddy.matcher.ElementMatchers;
 
@@ -24,8 +23,6 @@ final class OwnNpcBodyType {
                     return new ByteBuddy()
                             .subclass(base,ConstructorStrategy.Default.IMITATE_SUPER_CLASS_PUBLIC)
                             .name(name)
-                            .method(ElementMatchers.named("getInputMoveVector").and(ElementMatchers.takesArguments(1)))
-                            .intercept(MethodDelegation.to(OwnNpcMotionInput.class))
                             .method(ElementMatchers.named("updateLOS").or(ElementMatchers.named("updateAlpha")))
                             .intercept(StubMethod.INSTANCE)
                             .make()

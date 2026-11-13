@@ -2115,9 +2115,8 @@ public final class OwnNpcBodyAdapter {
             boolean running = Math.hypot(tx - bx, ty - by) > 5.0;
             double maxStep = running ? 0.19 : 0.11;
             float step = (float) Math.min(maxStep, distance);
-            boolean nativeMoved = driveNativeLocomotion(body, (float) (dx / distance), (float) (dy / distance), running);
-            boolean moved = nativeMoved;
-            if (!moved && distance > 1e-6) {
+            boolean moved = false;
+            if (distance > 1e-6) {
                 try {
                     body.getClass().getMethod("moveUnmodded", float.class, float.class)
                             .invoke(body, (float) (dx / distance * step), (float) (dy / distance * step));
@@ -2133,11 +2132,9 @@ public final class OwnNpcBodyAdapter {
             }
             invoke(body, "setDirectionAngle", new Class<?>[]{float.class}, (float) Math.toDegrees(Math.atan2(dy, dx)));
             invoke(body, "setVariable", new Class<?>[]{String.class, boolean.class}, "bPathfind", false);
-            // The compatibility branch still needs a normal update; the native
-            // branch above already performed it with a temporary AI input.
-            if (!nativeMoved) {
-                try { body.getClass().getMethod("update").invoke(body); } catch (Throwable ignored) { }
-            }
+            // Generated IsoPlayer bodies are not in the normal local-player
+            // update list, so advance ordinary housekeeping explicitly.
+            try { body.getClass().getMethod("update").invoke(body); } catch (Throwable ignored) { }
             animateLocomotion(id, body, true, running);
             // moveUnmodded writes nextX/nextY.  The normal IsoCell loop commits
             // them to x/y in postupdate(), but generated non-local IsoPlayers
@@ -2151,29 +2148,6 @@ public final class OwnNpcBodyAdapter {
             invoke(body, "setMoving", new Class<?>[]{boolean.class}, false);
             invoke(body, "setRunning", new Class<?>[]{boolean.class}, false);
             animateLocomotion(id, body, false, false);
-        }
-    }
-
-    /** Executes one stock IsoPlayer locomotion update with a private AI input. */
-    private boolean driveNativeLocomotion(Object body, float worldX, float worldY, boolean running) {
-        if (!Float.isFinite(worldX) || !Float.isFinite(worldY)) return false;
-        // IsoPlayer turns controller axes into world coordinates as
-        // (y+x, y-x); invert that transform before entering the engine.
-        float inputX = (worldX - worldY) * 0.5f;
-        float inputY = (worldX + worldY) * 0.5f;
-        try {
-            OwnNpcMotionInput.begin(body, inputX, inputY);
-            body.getClass().getMethod("setNpc", boolean.class).invoke(body, false);
-            body.getClass().getMethod("setRunning", boolean.class).invoke(body, running);
-            body.getClass().getMethod("update").invoke(body);
-            body.getClass().getMethod("postupdate").invoke(body);
-            return true;
-        } catch (Throwable ignored) {
-            return false;
-        } finally {
-            try { body.getClass().getMethod("setNpc", boolean.class).invoke(body, true); }
-            catch (Throwable ignored) { }
-            OwnNpcMotionInput.clear();
         }
     }
 
