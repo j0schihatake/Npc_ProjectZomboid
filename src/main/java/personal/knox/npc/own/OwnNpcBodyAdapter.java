@@ -2183,11 +2183,6 @@ public final class OwnNpcBodyAdapter {
         String desired = moving ? (running ? "defaultRun" : "defaultWalk") : "Idle";
         try {
             invoke(body, "setVariable", new Class<?>[]{String.class, boolean.class}, "bMoving", moving);
-            // B42's player movement graph tests isMoving (not the legacy
-            // bMoving flag) before it can leave Idle for defaultWalk.  The
-            // generated body has no keyboard-input pass to populate it, so the
-            // shared Java locomotion service is the single authoritative source.
-            invoke(body, "setVariable", new Class<?>[]{String.class, boolean.class}, "isMoving", moving);
             invoke(body, "setVariable", new Class<?>[]{String.class, boolean.class}, "bRunning", running);
             invoke(body, "setVariable", new Class<?>[]{String.class, boolean.class}, "isRunning", running);
             invoke(body, "setVariable", new Class<?>[]{String.class, float.class}, "WalkSpeed",
@@ -2197,16 +2192,27 @@ public final class OwnNpcBodyAdapter {
             invoke(body, "setAnimated", new Class<?>[]{boolean.class}, true);
             Object animator = body.getClass().getMethod("getAdvancedAnimator").invoke(body);
             if (animator == null) return;
-            if (!desired.equals(locomotionStates.put(id, desired))) {
+            boolean stateChanged = !desired.equals(locomotionStates.put(id, desired));
+            if (stateChanged) {
                 animator.getClass().getMethod("setState", String.class).invoke(animator, desired);
             }
             animator.getClass().getMethod("update", float.class).invoke(animator, 1f);
-            // updateForServerGui is a public engine path which commits the
-            // animation graph into an already active model slot.  Generated
-            // IsoPlayers are intentionally absent from the normal player loop,
-            // so without this small bounded call their graph has no renderer
-            // update and they visually slide despite physical movement.
-            body.getClass().getMethod("updateForServerGui").invoke(body);
+            // isMoving is a read-only B42 callback backed by player input, so
+            // a generated NPC cannot safely supply it.  Start the same stock
+            // Bob clip selected by the movement graph and advance its own
+            // animation player instead.  This is local to our body, avoids an
+            // input hook, and runs only on a state transition plus one bounded
+            // model update per movement pulse.
+            Object player = body.getClass().getMethod("getAnimationPlayer").invoke(body);
+            if (player != null && moving) {
+                Object clip = player.getClass().getMethod("getAnimationClip").invoke(player);
+                if (stateChanged || clip == null) {
+                    String clipName = running ? "Bob_Run" : "Bob_Walk";
+                    player.getClass().getMethod("play", String.class, boolean.class)
+                            .invoke(player, clipName, true);
+                }
+                player.getClass().getMethod("Update").invoke(player);
+            }
         } catch (Throwable ignored) {
             // Rendering remains optional: a missing animation API must never
             // prevent the shared movement service from reaching its destination.
