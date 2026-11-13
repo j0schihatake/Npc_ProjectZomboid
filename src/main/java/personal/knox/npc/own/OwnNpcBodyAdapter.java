@@ -2236,8 +2236,12 @@ public final class OwnNpcBodyAdapter {
             invoke(body, "setAnimated", new Class<?>[]{boolean.class}, true);
             Object animator = body.getClass().getMethod("getAdvancedAnimator").invoke(body);
             if (animator == null) return;
+            String current = animatorState(animator);
             boolean stateChanged = !desired.equals(locomotionStates.put(id, desired));
-            if (stateChanged) {
+            // IsoPlayer's non-local update can restore Idle between pulses.
+            // Re-select only when the engine actually differs, rather than
+            // restarting a clip unconditionally every 50 ms.
+            if (stateChanged || !desired.equals(current)) {
                 animator.getClass().getMethod("setState", String.class).invoke(animator, desired);
             }
             animator.getClass().getMethod("update", float.class).invoke(animator, 1f);
@@ -2272,6 +2276,17 @@ public final class OwnNpcBodyAdapter {
     private void reportLocomotionDiagnostic(String id, String detail) {
         if (!detail.equals(locomotionDiagnostics.put(id, detail))) {
             System.out.println("[PersonalKnox][own-animation] " + id + " " + detail);
+        }
+    }
+
+    private static String animatorState(Object animator) {
+        try {
+            Object state = animator.getClass().getMethod("getCurrentStateName").invoke(animator);
+            return state == null ? "" : String.valueOf(state);
+        } catch (Throwable ignored) {
+            // Lightweight JVM test doubles need only setState/update; the real
+            // B42 animator exposes getCurrentStateName.
+            return "";
         }
     }
 
