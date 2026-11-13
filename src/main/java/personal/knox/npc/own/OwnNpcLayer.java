@@ -121,23 +121,19 @@ public final class OwnNpcLayer {
     private double formationRadius(int index) { return followSpacing + 0.35 * (index % 3); }
 
     /**
-     * Loose leader proximity, rather than a rigid parade formation.  A NPC
-     * already in its own comfortable band keeps its current position; only an
-     * outlier receives a return point on the edge of that band.  The index
-     * phase prevents several late followers from choosing one doorway.
+     * A stable, individually random position near the leader.  This is not a
+     * parade ring or a boundary band: on arrival an NPC rests near the player,
+     * and the target moves with the player only when the leader moves.  The
+     * deterministic seed prevents visual jitter while keeping party members
+     * naturally scattered.
      */
     private OwnNpcAgent refreshLooseFollowTarget(OwnNpcAgent agent, int index, int total) {
-        double dx = agent.x() - followX;
-        double dy = agent.y() - followY;
-        double distance = Math.hypot(dx, dy);
-        double radius = formationRadius(index);
-        if (distance >= radius * 0.55 && distance <= radius * 1.35)
-            return agent.withTarget(agent.x(), agent.y());
-        double angle = distance > 0.25 ? Math.atan2(dy, dx)
-                : 2 * Math.PI * index / Math.max(1, total);
-        angle += (index - (total - 1) / 2.0) * 0.32;
-        return agent.withTarget(followX + Math.cos(angle) * radius,
-                followY + Math.sin(angle) * radius);
+        long mixed = ((long) agent.id().hashCode() * 0x9E3779B97F4A7C15L) ^ (index * 0xBF58476D1CE4E5B9L);
+        double unit = ((mixed >>> 11) & 0x1FFFFFL) / (double) 0x1FFFFF;
+        double angle = unit * 2 * Math.PI;
+        double radial = followSpacing * (0.38 + (((mixed >>> 33) & 0xFFFFL) / 65535.0) * 0.50);
+        return agent.withTarget(followX + Math.cos(angle) * radial,
+                followY + Math.sin(angle) * radial);
     }
 
     /**
