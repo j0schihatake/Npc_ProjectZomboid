@@ -60,7 +60,7 @@ local function tick()
     if okFps and type(currentFps) == "number" and currentFps > 0 and currentFps < 30 then pulseInterval = 100 end
     if now - lastFollowPulse >= pulseInterval then
         lastFollowPulse = now
-        pcall(function() api:ownFollowPulse(player) end)
+        pcall(function() api:ownLocomotionPulse(player) end)
     end
     local interval = INTERVAL_MS
     local okFps, fps = pcall(function() return getAverageFPS() end)
@@ -78,6 +78,7 @@ local function tick()
     if ownActive > members then members = ownActive end
     local px, py, pz = player:getX(), player:getY(), player:getZ()
     api:ownSetSyncBudget(Settings.bodySyncBudgetMs())
+    api:ownSetFollowSpacing(Settings.followDistance())
     api:ownSetAlertChatterFrequency(Settings.chatterFrequency())
     local runtime = api:ownRuntimeTick(player, members, Settings.activeBodyLimit(),
         Settings.bodyMoveBudget(), 80, Settings.zombieAttackOwnNpc(), Settings.bodySpawnBudget())

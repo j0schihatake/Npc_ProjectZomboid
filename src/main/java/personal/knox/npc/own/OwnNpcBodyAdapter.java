@@ -40,6 +40,7 @@ public final class OwnNpcBodyAdapter {
     private int moveSkip;
     private int syncBudgetMs = 8;
     private int syncCursor;
+    private int locomotionCursor;
     private long lastZombieAggro;
     private boolean preferRussianNames = false;
     private final Map<String, DismantleTask> dismantles = new HashMap<>();
@@ -50,25 +51,51 @@ public final class OwnNpcBodyAdapter {
     public int syncBudgeted(OwnNpcLayer layer) { return syncInternal(layer, true); }
 
     /**
-     * Per-player-update motion for the small, directly controlled starting
-     * party.  This deliberately avoids population, zombie and inventory work:
-     * it is only an engine movement request toward already refreshed targets.
+     * Shared low-cost locomotion service for every materialised NPC type.
+     * It advances only existing body paths; decisions, needs, combat and body
+     * promotion remain in the slower scheduler.  Starting companions are kept
+     * first for responsiveness, while the remaining active bodies round-robin
+     * through the same controller under one explicit budget.
      */
-    public int pulseStartingFollowers(OwnNpcLayer layer) {
+    public int pulseLocomotion(OwnNpcLayer layer, int bodyBudget) {
         if (layer == null || unavailable) return 0;
-        int moved = 0;
+        int budget = Math.max(1, bodyBudget);
+        var starting = new java.util.ArrayList<OwnNpcAgent>();
+        var other = new java.util.ArrayList<OwnNpcAgent>();
         for (var agent : layer.agents()) {
-            boolean starting = agent.id().startsWith("debug#");
-            boolean alife = agent.id().startsWith("alife-");
-            if (!starting && !alife) continue;
-            if (starting && layer.orderOf(agent.id()) != OwnNpcOrder.FOLLOW) continue;
+            if (bodies.containsKey(agent.id())) {
+                if (agent.id().startsWith("debug#")) starting.add(agent);
+                else other.add(agent);
+            }
+        }
+        int moved = 0;
+        for (var agent : starting) {
+            if (moved >= budget || layer.orderOf(agent.id()) != OwnNpcOrder.FOLLOW) continue;
             Object body = bodies.get(agent.id());
             if (body == null) continue;
             move(agent.id(), body, agent.x(), agent.y(), agent.z(),
                     agent.targetX(), agent.targetY(), layer.targetZ(agent.id()));
             moved++;
         }
+        if (!other.isEmpty() && moved < budget) {
+            int start = locomotionCursor % other.size();
+            int allowance = Math.min(budget - moved, other.size());
+            for (int offset = 0; offset < allowance; offset++) {
+                var agent = other.get((start + offset) % other.size());
+                Object body = bodies.get(agent.id());
+                if (body == null) continue;
+                move(agent.id(), body, agent.x(), agent.y(), agent.z(),
+                        agent.targetX(), agent.targetY(), layer.targetZ(agent.id()));
+                moved++;
+            }
+            locomotionCursor = (start + allowance) % other.size();
+        }
         return moved;
+    }
+
+    /** Compatibility bridge for old callers; all materialised agents now share the controller. */
+    public int pulseStartingFollowers(OwnNpcLayer layer) {
+        return pulseLocomotion(layer, 4);
     }
 
     /** Threatened agents are processed before the round-robin budget can skip them. */
@@ -2065,7 +2092,11 @@ public final class OwnNpcBodyAdapter {
             // same walking pace as the former 0.55/250 ms pulse, but distribute
             // it into small engine moves so the model blend does not visibly
             // jump from formation point to formation point.
-            double maxStep = 0.11;
+            // If an NPC falls well behind its assigned slot, use a bounded run
+            // to regroup.  It returns to walking as soon as it is near the
+            // formation, avoiding permanent sprinting and expensive replans.
+            boolean running = Math.hypot(tx - bx, ty - by) > 5.0;
+            double maxStep = running ? 0.19 : 0.11;
             float step = (float) Math.min(maxStep, distance);
             boolean moved = false;
             if (distance > 1e-6) {
@@ -2087,8 +2118,10 @@ public final class OwnNpcBodyAdapter {
             // otherwise slide while its next position is updated correctly.
             invoke(body, "setVariable", new Class<?>[]{String.class, boolean.class}, "bMoving", true);
             invoke(body, "setVariable", new Class<?>[]{String.class, boolean.class}, "bPathfind", false);
+            invoke(body, "setVariable", new Class<?>[]{String.class, boolean.class}, "bRunning", running);
             invoke(body, "setDirectionAngle", new Class<?>[]{float.class}, (float) Math.toDegrees(Math.atan2(dy, dx)));
             invoke(body, "setMoving", new Class<?>[]{boolean.class}, true);
+            invoke(body, "setRunning", new Class<?>[]{boolean.class}, running);
             invoke(body, "setAnimated", new Class<?>[]{boolean.class}, true);
             // Generated IsoPlayer bodies are not in the normal local-player
             // update list. MoveForward/moveUnmodded updates their position, but
@@ -2102,7 +2135,9 @@ public final class OwnNpcBodyAdapter {
             try { body.getClass().getMethod("postupdate").invoke(body); } catch (Throwable ignored) { }
         } else {
             invoke(body, "setVariable", new Class<?>[]{String.class, boolean.class}, "bMoving", false);
+            invoke(body, "setVariable", new Class<?>[]{String.class, boolean.class}, "bRunning", false);
             invoke(body, "setMoving", new Class<?>[]{boolean.class}, false);
+            invoke(body, "setRunning", new Class<?>[]{boolean.class}, false);
         }
     }
 
@@ -2180,6 +2215,10 @@ public final class OwnNpcBodyAdapter {
             if (a == null || b == null) return false;
             boolean blocked = (boolean) a.getClass().getMethod("isBlockedTo", squareClass).invoke(a, b);
             if (!blocked) return true;
+            // Doors are stored on either side of a grid edge depending on
+            // orientation.  Trying only the destination leaves followers in
+            // the previous room when the door belongs to their current tile.
+            openDoor(a);
             openDoor(b);
             return !(boolean) a.getClass().getMethod("isBlockedTo", squareClass).invoke(a, b);
         } catch (Throwable ignored) {
@@ -2197,6 +2236,7 @@ public final class OwnNpcBodyAdapter {
             if (a == null || b == null) return false;
             boolean blocked = (boolean) a.getClass().getMethod("isBlockedTo", squareClass).invoke(a, b);
             if (!blocked) return true;
+            openDoor(a);
             openDoor(b);
             return !(boolean) a.getClass().getMethod("isBlockedTo", squareClass).invoke(a, b);
         } catch (Throwable ignored) {
@@ -2212,7 +2252,13 @@ public final class OwnNpcBodyAdapter {
             for (int i = 0; i < size; i++) {
                 Object object = objects.getClass().getMethod("get", int.class).invoke(objects, i);
                 if (doorClass.isInstance(object)) {
-                    object.getClass().getMethod("setOpen", boolean.class).invoke(object, true);
+                    boolean open = (boolean) object.getClass().getMethod("isOpen").invoke(object);
+                    boolean locked = (boolean) object.getClass().getMethod("isLocked").invoke(object);
+                    if (!open && !locked) {
+                        // The engine method updates the door edge and pathing
+                        // state; direct setOpen leaves stale collision data.
+                        object.getClass().getMethod("ToggleDoorSilent").invoke(object);
+                    }
                     return;
                 }
             }

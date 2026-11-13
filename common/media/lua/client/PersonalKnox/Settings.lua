@@ -2,7 +2,7 @@
 local Settings = {}
 local page
 
-local DB_KEYS = {"speech","diagnostics","autoMedic","autoDrink","autoEat","infiniteDurability","autoUnstick","careSearchBags","npcSearchContainers","npcBandageStock","npcStock","npcFinds","npcVoices","performanceMode","worldgenWrites","identityRussianFirst","zombieAttackOwnNpc","npcItemAsks","openSquad","showStartHint","matchPlayerClothes","inGameTests","activeBodyLimit","bodySpawnBudget","bodyMoveBudget","bodySyncBudgetMs","chatterFrequency","worldgenBudget","worldgenProtection","zombiePathMode","ammoMode","reloadMode","ammoWeight","squadWindowKey","baseWindowKey","factionCount","factionMembers","factionSupplies","outpostGarrison","outpostSupplies","factionDistance","factionRanged","factionMelee","companionCount","raidMax","raidFrequency","raidIntervalMinutes","npcNeedRate","helpFrequency"}
+local DB_KEYS = {"speech","diagnostics","autoMedic","autoDrink","autoEat","infiniteDurability","autoUnstick","careSearchBags","npcSearchContainers","npcBandageStock","npcStock","npcFinds","npcVoices","performanceMode","worldgenWrites","identityRussianFirst","zombieAttackOwnNpc","npcItemAsks","openSquad","showStartHint","matchPlayerClothes","inGameTests","activeBodyLimit","bodySpawnBudget","bodyMoveBudget","bodySyncBudgetMs","chatterFrequency","worldgenBudget","worldgenProtection","zombiePathMode","ammoMode","reloadMode","ammoWeight","squadWindowKey","baseWindowKey","factionCount","factionMembers","factionSupplies","outpostGarrison","outpostSupplies","factionDistance","factionRanged","factionMelee","companionCount","followDistance","raidMax","raidFrequency","raidIntervalMinutes","npcNeedRate","helpFrequency"}
 
 local function dbApi()
     return PersonalKnoxAPI and PersonalKnoxAPI.getInstance() or nil
@@ -187,6 +187,13 @@ if ok and PZAPI and PZAPI.ModOptions then
         combo:addItem("UI_PersonalKnox_CompanionTwo", true)
         combo:addItem("UI_PersonalKnox_CompanionThree")
         combo:addItem("UI_PersonalKnox_CompanionFour")
+    end
+    if page and not page:getOption("followDistance") then
+        local combo = page:addComboBox("followDistance", getText("UI_PersonalKnox_FollowDistance"),
+            getText("UI_PersonalKnox_FollowDistanceHint"))
+        combo:addItem("UI_PersonalKnox_FollowClose")
+        combo:addItem("UI_PersonalKnox_FollowBalanced", true)
+        combo:addItem("UI_PersonalKnox_FollowFar")
     end
     if page and not page:getOption("raidMax") then
         page:addSlider("raidMax", getText("UI_PersonalKnox_RaidMax"), 10, 30, 5, 30,
@@ -427,6 +434,13 @@ function Settings.companionCount()
     local choice = option:getValue()
     local map = {0, 1, 2, 3, 4}
     return map[choice] or 2
+end
+function Settings.followDistance()
+    local option = page and page:getOption("followDistance")
+    if not option then return "BALANCED" end
+    local choice = option:getValue()
+    if type(choice) == "string" then return choice end
+    return ({"CLOSE", "BALANCED", "FAR"})[choice] or "BALANCED"
 end
 function Settings.raidMax()
     local option = page and page:getOption("raidMax")

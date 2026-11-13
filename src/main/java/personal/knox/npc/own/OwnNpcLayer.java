@@ -20,6 +20,7 @@ public final class OwnNpcLayer {
     private int cursor;
     private double needClock;
     private double followX, followY;
+    private double followSpacing = 2.8;
     private double needRate = 1;
 
     public void setNeedRate(double rate) {
@@ -107,6 +108,38 @@ public final class OwnNpcLayer {
         targetZ.put("__follow__", z);
     }
 
+    /** Knox-style close/balanced/far formation presets, applied without world regeneration. */
+    public void setFollowSpacing(String profile) {
+        String value = profile == null ? "BALANCED" : profile.trim().toUpperCase(java.util.Locale.ROOT);
+        followSpacing = switch (value) {
+            case "CLOSE" -> 1.5;
+            case "FAR" -> 4.5;
+            default -> 2.8;
+        };
+    }
+
+    private double formationRadius(int index) { return followSpacing + 0.35 * (index % 3); }
+
+    /**
+     * Loose leader proximity, rather than a rigid parade formation.  A NPC
+     * already in its own comfortable band keeps its current position; only an
+     * outlier receives a return point on the edge of that band.  The index
+     * phase prevents several late followers from choosing one doorway.
+     */
+    private OwnNpcAgent refreshLooseFollowTarget(OwnNpcAgent agent, int index, int total) {
+        double dx = agent.x() - followX;
+        double dy = agent.y() - followY;
+        double distance = Math.hypot(dx, dy);
+        double radius = formationRadius(index);
+        if (distance >= radius * 0.55 && distance <= radius * 1.35)
+            return agent.withTarget(agent.x(), agent.y());
+        double angle = distance > 0.25 ? Math.atan2(dy, dx)
+                : 2 * Math.PI * index / Math.max(1, total);
+        angle += (index - (total - 1) / 2.0) * 0.32;
+        return agent.withTarget(followX + Math.cos(angle) * radius,
+                followY + Math.sin(angle) * radius);
+    }
+
     /**
      * Refreshes formation destinations without advancing simulation time.
      * The render adapter calls this from its lightweight follow pulse; doing it
@@ -120,14 +153,7 @@ public final class OwnNpcLayer {
             if (orderOf(id) != OwnNpcOrder.FOLLOW) continue;
             var agent = agents.get(id);
             if (agent == null) continue;
-            double targetX = followX, targetY = followY;
-            if (schedule.size() > 1) {
-                double angle = 2 * Math.PI * index / schedule.size();
-                double radius = 2.0 + 0.8 * (index % 4);
-                targetX += Math.cos(angle) * radius;
-                targetY += Math.sin(angle) * radius;
-            }
-            agents.put(id, agent.withTarget(targetX, targetY));
+            agents.put(id, refreshLooseFollowTarget(agent, index, schedule.size()));
             refreshed++;
         }
         return refreshed;
@@ -153,10 +179,7 @@ public final class OwnNpcLayer {
         for (int index = 0; index < followers.size(); index++) {
             String id = followers.get(index);
             var agent = agents.get(id);
-            double angle = 2 * Math.PI * index / Math.max(1, followers.size());
-            double radius = 2.0 + 0.8 * (index % 4);
-            agents.put(id, agent.withTarget(followX + Math.cos(angle) * radius,
-                    followY + Math.sin(angle) * radius));
+            agents.put(id, refreshLooseFollowTarget(agent, index, followers.size()));
         }
         return followers.size();
     }
@@ -838,18 +861,11 @@ public final class OwnNpcLayer {
             var agent=agents.get(id);
             var order = orders.getOrDefault(agent.id(), OwnNpcOrder.HOLD);
             if (order == OwnNpcOrder.FOLLOW) {
-                double targetX = followX, targetY = followY;
-                if (schedule.size() > 1) {
-                    int formationIndex = schedule.indexOf(id);
-                    double angle = 2 * Math.PI * formationIndex / schedule.size();
-                    double radius = 2.0 + 0.8 * (formationIndex % 4);
-                    targetX += Math.cos(angle) * radius;
-                    targetY += Math.sin(angle) * radius;
-                }
+                int formationIndex = schedule.indexOf(id);
+                agent = refreshLooseFollowTarget(agent, formationIndex, schedule.size());
+                double targetX = agent.targetX(), targetY = agent.targetY();
                 double targetDistance = Math.hypot(targetX - agent.x(), targetY - agent.y());
-                agent = targetDistance > 0.6
-                        ? agent.withTarget(targetX, targetY)
-                        : agent.withTarget(agent.x(), agent.y());
+                agent = targetDistance > 0.6 ? agent : agent.withTarget(agent.x(), agent.y());
                 agents.put(agent.id(), agent);
             } else if (order == OwnNpcOrder.HOLD || order == OwnNpcOrder.REST) {
                 agent = agent.withTarget(agent.x(), agent.y());

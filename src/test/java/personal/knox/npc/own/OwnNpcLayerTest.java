@@ -31,7 +31,8 @@ public final class OwnNpcLayerTest {
         layer.order("n1", OwnNpcOrder.FOLLOW, 50, 0);
         layer.followTarget(60, 60);
         layer.tick(1, 8);
-        assert layer.agent("n1").targetX() == 60 && layer.agent("n1").targetY() == 60;
+        assert Math.hypot(layer.agent("n1").targetX() - 60, layer.agent("n1").targetY() - 60) < 4
+                : "FOLLOW returns to the leader proximity band";
         assert layer.agent("n1").x() > 0 : "FOLLOW moves toward follow target";
 
         layer.order("n1", 50, 0);
@@ -75,8 +76,18 @@ public final class OwnNpcLayerTest {
         restoredFollowers.followTarget(40, 50, 0);
         assert restoredFollowers.refreshStartingCompanionTargets() == 1
                 && restoredFollowers.orderOf(savedFollower) == OwnNpcOrder.FOLLOW
-                && restoredFollowers.agent(savedFollower).targetX() > 41
+                && Math.hypot(restoredFollowers.agent(savedFollower).targetX() - 40,
+                        restoredFollowers.agent(savedFollower).targetY() - 50) > 1
                 : "Saved starting followers restore FOLLOW and receive the current player target";
+        restoredFollowers.setFollowSpacing("CLOSE");
+        restoredFollowers.refreshStartingCompanionTargets();
+        double closeRadius = Math.hypot(restoredFollowers.agent(savedFollower).targetX() - 40,
+                restoredFollowers.agent(savedFollower).targetY() - 50);
+        restoredFollowers.setFollowSpacing("FAR");
+        restoredFollowers.refreshStartingCompanionTargets();
+        assert Math.hypot(restoredFollowers.agent(savedFollower).targetX() - 40,
+                restoredFollowers.agent(savedFollower).targetY() - 50) > closeRadius + 2
+                : "Follow spacing profiles keep independent close and far formation slots";
         var healer = new OwnNpcAgent("n4", "own", 0, 0, 0, 0, 0, 2,
                 new NpcState(50, 0.1, 0.1, 0.1, 0.5, false, false, NpcState.Role.GUARD, NpcState.Task.GUARD));
         layer.spawn(healer);

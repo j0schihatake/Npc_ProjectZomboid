@@ -265,17 +265,24 @@ public final class PersonalKnoxAPI {
     public void ownFollowTarget(double x, double y) { ownLayer.followTarget(x, y); }
 
     public void ownFollowTarget3(double x, double y, double z) { ownLayer.followTarget(x, y, z); }
+    public void ownSetFollowSpacing(String profile) { ownLayer.setFollowSpacing(profile); }
 
-    /** Cheap client-frame pulse for the directly controlled 1–4 starting companions. */
-    public int ownFollowPulse(Object player) {
-        if (player == null || !personal.knox.npc.own.OwnNpcRuntimePolicy.hasStartingCompanions(ownLayer.agents())) return 0;
+    /**
+     * Shared client-frame locomotion pulse for all materialised PersonalKnox
+     * NPCs.  It refreshes the player party formation when present, then lets
+     * the common body adapter advance a small fair budget of existing paths.
+     */
+    public int ownLocomotionPulse(Object player) {
+        if (player == null) return 0;
         try {
             double x = ((Number) player.getClass().getMethod("getX").invoke(player)).doubleValue();
             double y = ((Number) player.getClass().getMethod("getY").invoke(player)).doubleValue();
             double z = ((Number) player.getClass().getMethod("getZ").invoke(player)).doubleValue();
-            ownLayer.followTarget(x, y, z);
-            ownLayer.refreshStartingCompanionTargets();
-            int moved = ownBodies.pulseStartingFollowers(ownLayer);
+            if (personal.knox.npc.own.OwnNpcRuntimePolicy.hasStartingCompanions(ownLayer.agents())) {
+                ownLayer.followTarget(x, y, z);
+                ownLayer.refreshStartingCompanionTargets();
+            }
+            int moved = ownBodies.pulseLocomotion(ownLayer, 4);
             if (!Double.isFinite(lastFollowPulseX) || Math.hypot(x - lastFollowPulseX, y - lastFollowPulseY) >= 1.0) {
                 lastFollowPulseX = x;
                 lastFollowPulseY = y;
@@ -292,6 +299,9 @@ public final class PersonalKnoxAPI {
             return 0;
         }
     }
+
+    /** Backward-compatible Lua API name. */
+    public int ownFollowPulse(Object player) { return ownLocomotionPulse(player); }
 
     public double ownTargetZ(String id) { return ownLayer.targetZ(id); }
     public String ownDismantleNearby(String id) { return ownBodies.dismantleNearby(id); }

@@ -11,6 +11,7 @@ public final class OwnNpcBodyAdapterTest {
         public void setZ(float v){z=v;}
         public void setDirectionAngle(float v){angle=v;}
         public void setMoving(boolean v){moving=v;}
+        public void setRunning(boolean v){}
         public void setAnimated(boolean v){}
         public void setVariable(String key, boolean value){}
         public void moveUnmodded(float dx,float dy){x+=dx;y+=dy;}
@@ -36,7 +37,7 @@ public final class OwnNpcBodyAdapterTest {
                 double.class,double.class,double.class,double.class,double.class,double.class);
         method.setAccessible(true);
         var adapter=new OwnNpcBodyAdapter();var body=new Body();
-        method.invoke(adapter,"debug#1",body,0d,0d,0d,0d,10d,0d);
+        method.invoke(adapter,"debug#1",body,0d,0d,0d,0d,3d,0d);
         assert Math.abs(body.angle-90)<0.001 && body.moving && body.y>=0.10f && body.y<=0.12f
                 : "Starting companions use a smooth bounded engine step and degrees";
         method.invoke(adapter,"debug#1",body,0d,0d,0d,-10d,0d,0d);
