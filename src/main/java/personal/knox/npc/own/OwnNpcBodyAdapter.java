@@ -678,11 +678,15 @@ public final class OwnNpcBodyAdapter {
             Object animator = body.getClass().getMethod("getAdvancedAnimator").invoke(body);
             String state = animator == null ? "none" : String.valueOf(animator.getClass()
                     .getMethod("getCurrentStateName").invoke(animator));
+            boolean moving = (boolean) body.getClass().getMethod("isMoving").invoke(body);
+            boolean playerMoving = (boolean) body.getClass().getMethod("isPlayerMoving").invoke(body);
             Object player = body.getClass().getMethod("getAnimationPlayer").invoke(body);
-            if (player == null) return "state=" + state + ",clip=none";
+            if (player == null) return "state=" + state + ",moving=" + moving
+                    + ",playerMoving=" + playerMoving + ",clip=none";
             Object clip = player.getClass().getMethod("getAnimationClip").invoke(player);
             String clipName = clip == null ? "none" : String.valueOf(clip.getClass().getField("name").get(clip));
-            return "state=" + state + ",clip=" + clipName;
+            return "state=" + state + ",moving=" + moving + ",playerMoving=" + playerMoving
+                    + ",clip=" + clipName;
         } catch (Throwable ignored) { return "unavailable"; }
     }
 
