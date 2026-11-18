@@ -672,6 +672,43 @@ public final class OwnNpcBodyAdapter {
         } catch(Exception error) { return "id="+id+" inspect_error="+error.getClass().getSimpleName(); }
     }
 
+    /**
+     * Live animation evidence for a walking/running body: animator state,
+     * movement intent, the active clip name and the model's own moving flag.
+     * In-game tests call this instead of re-implementing animation checks in
+     * Lua, keeping the assertion logic in the Java core.
+     */
+    public String locomotionSummary(String id) {
+        Object body = bodies.get(id);
+        if (body == null) return "id=" + id + " body=missing";
+        try {
+            return "id=" + id + " " + animationDiagnostic(body)
+                    + " engineMoving=" + body.getClass().getMethod("isMoving").invoke(body);
+        } catch (Throwable error) {
+            return "id=" + id + " anim=unavailable";
+        }
+    }
+
+    /**
+     * Java-owned acceptance predicate for PK-LOCOMOTION-ANIM: the live body
+     * must sit in the stock walk/run animator state with the matching Bob
+     * clip while the movement intent is published.  Lua only relays the
+     * result; no animation parsing happens outside the core.
+     */
+    public boolean walkClipActive(String id) {
+        Object body = bodies.get(id);
+        if (body == null) return false;
+        try {
+            String summary = animationDiagnostic(body);
+            boolean moving = java.util.regex.Pattern.compile(",moving=true").matcher(summary).find();
+            boolean state = summary.contains("state=defaultWalk") || summary.contains("state=defaultRun");
+            boolean clip = summary.contains("clip=Bob_Walk") || summary.contains("clip=Bob_Run");
+            return moving && state && clip;
+        } catch (Throwable error) {
+            return false;
+        }
+    }
+
     /** Read-only B42 animation probe used to diagnose visual movement safely. */
     private String animationDiagnostic(Object body) {
         try {

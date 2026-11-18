@@ -1034,6 +1034,10 @@ public final class PersonalKnoxAPI {
     }
     public boolean ownBodyReady(String id) { return ownBodies.ready(id); }
     public String ownBodyInspect(String id) { return ownBodies.inspect(id); }
+    /** Live walk/run evidence (animator state, intent, active clip) for in-game tests. */
+    public String ownBodyLocomotion(String id) { return ownBodies.locomotionSummary(id); }
+    /** Java acceptance predicate for the walk-clip regression test. */
+    public boolean ownWalkClipActive(String id) { return ownBodies.walkClipActive(id); }
     /** Dev/game adapter hook: the real IsoPlayer body for an own agent, or null. */
     public Object ownBodyObject(String id) { return ownBodies.body(id); }
     /** Lua-facing safe resolve: Java try/catch keeps missing methods from killing pcall. */

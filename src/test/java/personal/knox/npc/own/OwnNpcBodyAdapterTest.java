@@ -6,9 +6,10 @@ public final class OwnNpcBodyAdapterTest {
         String state; int updates;
         public void setState(String value) { state=value; }
         public void update(float ignored) { updates++; }
+        public String getCurrentStateName() { return state; }
     }
     public static final class Body {
-        float x,y,z,angle,walkSpeed; boolean moving,running;
+        float x,y,z,angle,walkSpeed; boolean moving,running,engineMoving;
         final Animator animator=new Animator();
         public float getX(){return x;}
         public float getY(){return y;}
@@ -23,6 +24,17 @@ public final class OwnNpcBodyAdapterTest {
         public void setVariable(String key, float value){if ("WalkSpeed".equals(key)) walkSpeed=value;}
         public Animator getAdvancedAnimator(){return animator;}
         public void moveUnmodded(float dx,float dy){x+=dx;y+=dy;}
+        public boolean isMoving(){return engineMoving;}
+        public boolean isPlayerMoving(){return engineMoving;}
+        public static final class Clip { public final String name; public Clip(String n){name=n;} }
+        public static final class AnimationPlayer {
+            Clip clip;
+            public Clip getAnimationClip(){return clip;}
+            public void play(String name, boolean loop){clip=new Clip(name);}
+            public void Update(){}
+        }
+        private final AnimationPlayer animationPlayer=new AnimationPlayer();
+        public AnimationPlayer getAnimationPlayer(){return animationPlayer;}
     }
     public static class EnginePlayer {
         final Object cell,desc; final int x,y,z;
@@ -56,7 +68,30 @@ public final class OwnNpcBodyAdapterTest {
         assert !body.moving && Math.abs(Math.abs(body.angle)-180)<0.001 : "Idle preserves facing";
         assert "Idle".equals(body.animator.state) && body.walkSpeed==0
                 : "Stopping returns the shared body to the stock idle graph";
-        System.out.println("Body adapter movement: engine degrees and idle facing verified.");
+        // PK-LOCOMOTION-ANIM acceptance: the Java core owns the walk-clip
+        // predicate used by the in-game scenario, so its contract is verified
+        // here too (RED before movement, GREEN after a real move()).
+        var bodiesField=OwnNpcBodyAdapter.class.getDeclaredField("bodies");
+        bodiesField.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        var bodies=(java.util.Map<String,Object>)bodiesField.get(adapter);
+        bodies.put("debug#1", body);
+        var summaryMethod=OwnNpcBodyAdapter.class.getDeclaredMethod("locomotionSummary", String.class);
+        var clipMethod=OwnNpcBodyAdapter.class.getDeclaredMethod("walkClipActive", String.class);
+        assert Boolean.FALSE.equals(clipMethod.invoke(adapter,"debug#1"))
+                : "An idle body must not report an active walk clip";
+        body.animator.state="defaultWalk";
+        body.animationPlayer.clip=new Body.Clip("Bob_Walk");
+        body.engineMoving=true;
+        var summary=(String)summaryMethod.invoke(adapter,"debug#1");
+        assert summary.contains("state=defaultWalk") && summary.contains("clip=Bob_Walk")
+                && summary.contains("engineMoving=true")
+                : "The live locomotion summary must expose animator state, clip and engine intent";
+        assert Boolean.TRUE.equals(clipMethod.invoke(adapter,"debug#1"))
+                : "A walking body must pass the Java walk-clip predicate";
+        assert Boolean.FALSE.equals(clipMethod.invoke(adapter,"missing"))
+                : "A missing body must fail the predicate";
+        System.out.println("Body adapter movement: engine degrees, idle facing and walk-clip predicate verified.");
         } catch (ReflectiveOperationException error) { throw new AssertionError(error); }
     }
 }

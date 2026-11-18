@@ -20,6 +20,19 @@
   зрительная проверка ходьбы/бега, остановки и отсутствия сброса анимации
   после дверей. Старое историческое `[x]` ниже не является доказательством
   для текущей B42-сборки.
+  Прогресс 14.11.2026: логика приёмки ходьбы перенесена в Java-ядро.
+  `OwnNpcBodyAdapter.locomotionSummary` возвращает живое состояние аниматора
+  (state, moving, playerMoving, clip, engineMoving); предикат
+  `walkClipActive` принимает только moving=true + state defaultWalk/defaultRun
+  + clip Bob_Walk/Bob_Run. Lua-тест `npc-walk-clip` сведён к тонкому мосту
+  `ownBodyLocomotion`/`ownWalkClipActive`. Юнит-тест RED→GREEN в
+  OwnNpcBodyAdapterTest зелёный; сборка зелёная, JAR approved в approval
+  store. Сигнатуры AnimationClip.name / AnimationPlayer.play(String,boolean)
+  / Update() подтверждены javap по B42 jar. Живой прогон пока не выполнен:
+  запуск 14.11 00:26 упал до мира (User limit of inotify watches reached в
+  движке DebugFileWatcher, до загрузки модов); лимиты inotify сейчас свободны.
+  Для закрытия нужен запуск launch_dev.sh, PASS npc-walk-clip и зрительная
+  проверка ходьбы/бега/остановки.
 - [ ] PK-FOLLOW-COLLISION-AND-PATH: 13.11.2026 в живом тесте несколько
   спутников оставались в одной точке у игрока и не начинали локомоцию. Нужны
   индивидуальные свободные позиции, обнаружение застоя и общий bounded

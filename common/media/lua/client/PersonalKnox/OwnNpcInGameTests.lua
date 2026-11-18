@@ -556,6 +556,18 @@ function Tests.run(player)
             .. " after=" .. tostring(after) .. " moving=" .. tostring(moving))
         return before ~= "" and after ~= "" and before ~= after and moving
     end)
+    check("npc-walk-clip", function()
+        -- Thin bridge: the whole assertion lives in Java (ownBodyLocomotion).
+        -- ownCommand applies FOLLOW immediately through the shared
+        -- move()/animateLocomotion chain; the returned live summary must
+        -- report a walking/running state and the stock Bob clip.  Follow
+        -- pulses are intentionally not used: a comfortable companion near an
+        -- idle player is correct game behaviour, not an animation failure.
+        api:ownCommand(id, "FOLLOW", x + 8, y, z)
+        local summary = api:ownBodyLocomotion(id)
+        print("[PersonalKnox][ingame-test][npc-walk-clip] " .. tostring(summary))
+        return api:ownWalkClipActive(id) == true
+    end)
     check("alife-advanced", function()
         local result = api:ownAlifeAdvanced()
         return result ~= nil and string.find(result, "identity=", 1, true) ~= nil
