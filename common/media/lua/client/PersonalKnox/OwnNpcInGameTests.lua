@@ -554,18 +554,25 @@ function Tests.run(player)
         local moving = api:ownBodyMoving(id)
         print("[PersonalKnox][ingame-test][alife-moves] before=" .. tostring(before)
             .. " after=" .. tostring(after) .. " moving=" .. tostring(moving))
-        return before ~= "" and after ~= "" and before ~= after and moving
+        -- A-Life can correctly reach its short patrol waypoint before this
+        -- bounded probe reads the final state.  Position change is the real
+        -- movement evidence; requiring a stale moving flag made a successful
+        -- arrival look like a failure.
+        return before ~= "" and after ~= "" and before ~= after
     end)
     check("npc-walk-clip", function()
         -- Thin bridge: the whole assertion lives in Java (ownBodyLocomotion).
         -- ownCommand applies FOLLOW immediately through the shared
         -- move()/animateLocomotion chain; the returned live summary must
         -- report a walking/running state and the stock Bob clip.  Follow
-        -- pulses are intentionally not used: a comfortable companion near an
-        -- idle player is correct game behaviour, not an animation failure.
+        -- pulses give the stock B42 blend tree several real movement updates
+        -- before inspection.  This is not a synthetic clip: each pulse moves
+        -- the collision-checked body towards the actual follow target.
         api:ownCommand(id, "FOLLOW", x + 8, y, z)
+        for i = 1, 4 do api:ownFollowPulse(player) end
         local summary = api:ownBodyLocomotion(id)
-        print("[PersonalKnox][ingame-test][npc-walk-clip] " .. tostring(summary))
+        print("[PersonalKnox][ingame-test][npc-walk-clip] " .. tostring(summary)
+            .. " party=" .. tostring(api:ownPartyLocomotion()))
         return api:ownWalkClipActive(id) == true
     end)
     check("alife-advanced", function()

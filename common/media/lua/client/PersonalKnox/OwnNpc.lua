@@ -52,12 +52,12 @@ local function tick()
     -- This is intentionally separate from the 2s strategic tick.  It only
     -- drives at most four starting bodies along existing paths, so companions
     -- react while the player is walking without waking A-Life every frame.
-    -- A short, bounded visual pulse avoids the 0.25-second positional jumps
-    -- that made companions look like sliding chess pieces.  Path requests are
-    -- independently throttled in Java, so this only advances existing paths.
-    local pulseInterval = 50
+    -- Call the Java-only locomotion bridge at visual cadence.  The fallback
+    -- is time-scaled in Java, so 16 ms makes motion smoother without changing
+    -- its speed; strategic/A-Life work remains on the bounded slower tick.
+    local pulseInterval = 16
     local okFps, currentFps = pcall(function() return getAverageFPS() end)
-    if okFps and type(currentFps) == "number" and currentFps > 0 and currentFps < 30 then pulseInterval = 100 end
+    if okFps and type(currentFps) == "number" and currentFps > 0 and currentFps < 30 then pulseInterval = 33 end
     if now - lastFollowPulse >= pulseInterval then
         lastFollowPulse = now
         pcall(function() api:ownLocomotionPulse(player) end)

@@ -6,6 +6,7 @@ import net.bytebuddy.dynamic.loading.ClassLoadingStrategy;
 import net.bytebuddy.dynamic.scaffold.subclass.ConstructorStrategy;
 import net.bytebuddy.implementation.SuperMethodCall;
 import net.bytebuddy.implementation.StubMethod;
+import net.bytebuddy.implementation.MethodDelegation;
 import net.bytebuddy.matcher.ElementMatchers;
 
 /** Engine-only subtype, generated once: B42 FBO skips exact IsoPlayer instances.
@@ -36,6 +37,15 @@ final class OwnNpcBodyType {
                                     .or(ElementMatchers.named("isMoving")))
                             .intercept(Advice.to(OwnNpcPlayerMotionHook.class)
                                     .wrap(SuperMethodCall.INSTANCE))
+                            // B42's private updateMovementFromInput() calls
+                            // this public virtual method.  Feeding our pending
+                            // Java vector here lets the stock player movement
+                            // and animation path run, mirroring Knox's own
+                            // pending-controls architecture without patching
+                            // the game class or touching real-player input.
+                            .method(ElementMatchers.named("getInputMoveVector")
+                                    .and(ElementMatchers.takesArguments(1)))
+                            .intercept(MethodDelegation.to(OwnNpcInputVectorHook.class))
                             .method(ElementMatchers.named("isNpc"))
                             .intercept(Advice.to(OwnNpcPlayerNpcHook.class)
                                     .wrap(SuperMethodCall.INSTANCE))

@@ -154,7 +154,10 @@ public final class PersonalKnoxAPI {
                 double bodyDistance = Math.hypot(
                         ((Number) body.getClass().getMethod("getX").invoke(body)).doubleValue() - zx,
                         ((Number) body.getClass().getMethod("getY").invoke(body)).doubleValue() - zy);
-                if (playerDistance + 1.0 < bodyDistance) return "";
+                // Debug and live paths share the same rule: the closest living
+                // target wins; companions no longer receive a hidden distance
+                // bonus merely for following the player.
+                if (playerDistance < bodyDistance) return "";
             }
             if (current == body) return "already";
             zombie.getClass().getMethod("setTarget", Class.forName("zombie.iso.IsoMovingObject")).invoke(zombie, body);
@@ -253,9 +256,17 @@ public final class PersonalKnoxAPI {
     }
 
     /** Commands are user-visible: refresh formation and body paths without waiting for the 2s runtime cadence. */
+    /**
+     * Commands are user-visible: refresh formation and body paths without
+     * waiting for the 2s runtime cadence.  A command must also show its first
+     * locomotion step immediately: in-game tests and Lua callers read the
+     * animator state right after ownCommand returns, with no game frame in
+     * between, so the shared move()/animateLocomotion chain has to run here.
+     */
     private void applyOwnCommandNow() {
         ownLayer.tick(0, Math.max(1, ownLayer.count() * 2));
         ownBodies.syncBudgeted(ownLayer);
+        ownBodies.pulseLocomotion(ownLayer, Math.max(4, ownLayer.count()));
     }
 
     public String ownOrderMode(String id, String order, double x, double y) {
@@ -1036,6 +1047,8 @@ public final class PersonalKnoxAPI {
     public String ownBodyInspect(String id) { return ownBodies.inspect(id); }
     /** Live walk/run evidence (animator state, intent, active clip) for in-game tests. */
     public String ownBodyLocomotion(String id) { return ownBodies.locomotionSummary(id); }
+    /** Per-companion locomotion evidence, sorted by id for reproducible dev logs. */
+    public String ownPartyLocomotion() { return ownBodies.partyLocomotionSummary(); }
     /** Java acceptance predicate for the walk-clip regression test. */
     public boolean ownWalkClipActive(String id) { return ownBodies.walkClipActive(id); }
     /** Dev/game adapter hook: the real IsoPlayer body for an own agent, or null. */

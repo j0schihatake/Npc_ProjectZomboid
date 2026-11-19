@@ -12,6 +12,10 @@ public final class OwnNpcLayer {
     public static final int MAX_NPCS = 64;
     public static final double STEP_METERS = 2.0;
     private final Map<String, OwnNpcAgent> agents = new LinkedHashMap<>();
+    // A materialised B42 body owns its physical coordinates.  The slow
+    // strategic tick still maintains needs/orders, but must not advance a
+    // second phantom position that fights engine pathfinding.
+    private final java.util.Set<String> engineDriven = new java.util.HashSet<>();
     private final Map<String, OwnNpcOrder> orders = new LinkedHashMap<>();
     private final Map<String, Double> targetZ = new LinkedHashMap<>();
     private final List<String> schedule = new ArrayList<>();
@@ -48,6 +52,14 @@ public final class OwnNpcLayer {
         agents.put(id, agent.moved(x, y, z));
         return true;
     }
+
+    /** Switches coordinate authority between strategic and materialised simulation. */
+    public void setEngineDriven(String id, boolean value) {
+        if (id == null) return;
+        if (value) engineDriven.add(id); else engineDriven.remove(id);
+    }
+
+    boolean engineDriven(String id) { return engineDriven.contains(id); }
 
     /** Catch up deferred need time for persistence only; normal body sync stays cheap. */
     public List<OwnNpcAgent> snapshotAgents() {
@@ -89,7 +101,7 @@ public final class OwnNpcLayer {
         }
         agents.clear();agents.putAll(validated);
         schedule.clear();schedule.addAll(validated.keySet());
-        orders.clear();targetZ.clear();followLeaders.clear();lastNeedClock.clear();pendingEvents.clear();
+        orders.clear();targetZ.clear();followLeaders.clear();lastNeedClock.clear();pendingEvents.clear();engineDriven.clear();
         cursor=0;needClock=0;followX=0;followY=0;
         for(var agent : restored) {
             lastNeedClock.put(agent.id(),0.0);
@@ -154,10 +166,48 @@ public final class OwnNpcLayer {
         var leader = agents.get(followLeaders.get(agent.id()));
         double leaderX = leader == null ? followX : leader.x();
         double leaderY = leader == null ? followY : leader.y();
-        double distance = Math.hypot(agent.x() - leaderX, agent.y() - leaderY);
-        if (distance <= Math.max(0.75, followSpacing))
-            return agent.withTarget(agent.x(), agent.y());
-        return agent.withTarget(leaderX, leaderY);
+        double[] destination = individualFollowDestination(agent.id(), leaderX, leaderY);
+        // Do not treat the outer comfort radius as an arrival condition.
+        // That made every companion halt on the same invisible circle and
+        // overlap at doors.  Arrival belongs to each individual's selected
+        // nearby point, just as Knox reserves a free square per follower.
+        return agent.withTarget(destination[0], destination[1]);
+    }
+
+    /**
+     * Java equivalent of Knox's nearby-free-square search.  There are no named
+     * formation slots: a companion receives a deterministic, local preference
+     * around the current leader, and an occupied preference simply advances to
+     * the next candidate.  Stable preferences prevent target thrash every
+     * 50-ms locomotion pulse; real square passability remains the renderer's
+     * responsibility because this persistent layer has no game classes.
+     */
+    private double[] individualFollowDestination(String id, double leaderX, double leaderY) {
+        final int candidates = 16;
+        final double radius = Math.min(3.0, Math.max(0.9, followSpacing * 0.72));
+        int start = Math.floorMod(id.hashCode(), candidates);
+        for (int attempt = 0; attempt < candidates; attempt++) {
+            int index = (start + attempt) % candidates;
+            double angle = Math.PI * 2.0 * index / candidates;
+            // A slight deterministic radial variation avoids a visual ring
+            // while keeping every target within the selected follow profile.
+            double variedRadius = radius * (0.82 + 0.06 * Math.floorMod(id.hashCode() >>> 4, 3));
+            double x = leaderX + Math.cos(angle) * variedRadius;
+            double y = leaderY + Math.sin(angle) * variedRadius;
+            if (!followDestinationTaken(id, x, y)) return new double[]{x, y};
+        }
+        // Dense squads can exhaust the bounded candidate set.  Targeting the
+        // leader is a safe last resort; collision and the next refresh will
+        // spread bodies again instead of freezing a follower.
+        return new double[]{leaderX, leaderY};
+    }
+
+    private boolean followDestinationTaken(String id, double x, double y) {
+        for (var other : agents.values()) {
+            if (other.id().equals(id) || orderOf(other.id()) != OwnNpcOrder.FOLLOW) continue;
+            if (Math.hypot(other.targetX() - x, other.targetY() - y) < 0.70) return true;
+        }
+        return false;
     }
 
     /**
@@ -872,7 +922,7 @@ public final class OwnNpcLayer {
         int index=schedule.indexOf(id);
         agents.remove(id);schedule.remove(index);
         followLeaders.remove(id); followLeaders.entrySet().removeIf(entry -> entry.getValue().equals(id));
-        orders.remove(id);targetZ.remove(id);lastNeedClock.remove(id);
+        orders.remove(id);targetZ.remove(id);lastNeedClock.remove(id);engineDriven.remove(id);
         pendingEvents.removeIf(event -> event.agentId().equals(id));
         if(index<cursor) cursor--;
         cursor=schedule.isEmpty() ? 0 : cursor%schedule.size();
@@ -928,12 +978,13 @@ public final class OwnNpcLayer {
                     && nextState.hunger() < 0.6 && nextState.thirst() < 0.6) {
                 nextState = nextState.withHealth(Math.min(100, nextState.health() + 2.0 * hours));
             }
+            boolean drivenByEngine = engineDriven.contains(agent.id());
             double dx = agent.targetX() - agent.x();
             double dy = agent.targetY() - agent.y();
             double length = Math.hypot(dx, dy);
             double nx = agent.x();
             double ny = agent.y();
-            if (length > 1e-6) {
+            if (!drivenByEngine && length > 1e-6) {
                 double step = Math.min(STEP_METERS, length);
                 nx += dx / length * step;
                 ny += dy / length * step;
@@ -942,7 +993,7 @@ public final class OwnNpcLayer {
             agents.put(agent.id(), updated);
             events.add(new OwnNpcEvent(OwnNpcEvent.Type.NEEDS, agent.id(), nx, ny, agent.z(),
                     String.format(java.util.Locale.ROOT, "hunger=%.3f thirst=%.3f", nextState.hunger(), nextState.thirst())));
-            if (length > STEP_METERS) {
+            if (!drivenByEngine && length > STEP_METERS) {
                 var moved=new OwnNpcEvent(OwnNpcEvent.Type.MOVED,agent.id(),nx,ny,agent.z(),"step");
                 if(events.size()<budget) events.add(moved);
                 else pendingEvents.addLast(moved);

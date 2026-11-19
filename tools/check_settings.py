@@ -15,6 +15,12 @@ labels = set(re.findall(r'"(UI_PersonalKnox_[^"]+)"',
     (root / 'common/media/lua/client/PersonalKnox/Settings.lua').read_text()))
 assert labels <= ru_keys, f'Missing settings labels/tooltips/choices: {labels - ru_keys}'
 assert all(re.search('[А-Яа-яЁё]', ru[key]) for key in labels), 'Settings require Russian text'
+# ModOptions asks getText() for these values with no arguments.  B42 passes
+# them through String.formatted(), and a literal percent sign becomes a format
+# token after its legacy translation compatibility pass.  Keep options safe by
+# spelling the unit out instead of allowing a startup-breaking formatter error.
+assert all('%' not in en[key] and '%' not in ru[key] for key in labels), \
+    'ModOptions labels/tooltips/choices must not contain percent format tokens'
 for key in en_keys:
     assert sorted(re.findall(r'%\d+', en[key])) == sorted(re.findall(r'%\d+', ru[key])), key
 native = Path('/home/j0schi/SteamLibrary/steamapps/common/ProjectZomboid/projectzomboid/media/lua/client/PZAPI/ModOptions.lua')
@@ -64,4 +70,4 @@ local reactions=require 'PersonalKnox/Reactions'
 reactions.poll()
 ''')
 print('Native B42 settings checks passed: defaults, persistence, command visibility, stale diagnostic action, no speech scans.')
-print(f'Russian UI translations passed: {len(labels)} settings labels, tooltips and choices; matching keys/placeholders.')
+print(f'Russian UI translations passed: {len(labels)} settings labels, tooltips and choices; matching keys/placeholders, no unsafe percent tokens.')

@@ -19,6 +19,7 @@ def main():
         raise SystemExit('Pass --agent /path/to/ZombieBuddy.jar')
     subprocess.run([sys.executable, str(ROOT/'tools/check_trait_scripts.py')], check=True)
     subprocess.run([sys.executable, str(ROOT/'tools/export_dialogues.py')], check=True)
+    subprocess.run([sys.executable, str(ROOT/'tools/check_modoptions_translations.py')], check=True)
     classes = ROOT/'build/classes'
     if classes.exists(): shutil.rmtree(classes)
     classes.mkdir(parents=True)

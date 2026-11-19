@@ -41,6 +41,16 @@ public final class OwnNpcLayerTest {
                 : "FOLLOW returns to the leader proximity band";
         assert layer.agent("n1").x() > 0 : "FOLLOW moves toward follow target";
 
+        var engineDriven = new OwnNpcLayer();
+        engineDriven.spawn(new OwnNpcAgent("engine", "own", 2, 3, 0, 20, 3, 1, state));
+        engineDriven.order("engine", OwnNpcOrder.FOLLOW, 20, 3);
+        engineDriven.followTarget(20, 3);
+        engineDriven.setEngineDriven("engine", true);
+        engineDriven.tick(1, 8);
+        assert engineDriven.agent("engine").x() == 2
+                && engineDriven.agent("engine").state().hunger() > state.hunger()
+                : "A materialised body keeps engine coordinates while strategic needs still advance";
+
         layer.order("n1", 50, 0);
         assert layer.agent("n1").targetX() == 50;
         var formation = new OwnNpcLayer();
@@ -51,10 +61,17 @@ public final class OwnNpcLayerTest {
         }
         formation.followTarget(20, 20);
         formation.tick(0.01, 32);
+        var destinations = new java.util.HashSet<String>();
         for (var id : formationIds) {
-            assert formation.agent(id).targetX() == 20 && formation.agent(id).targetY() == 20
-                    : "Every companion follows the leader, not a formation slot";
+            var follower = formation.agent(id);
+            assert Math.hypot(follower.targetX() - 20, follower.targetY() - 20) > 0.5
+                    && Math.hypot(follower.targetX() - 20, follower.targetY() - 20) < 3.1
+                    : "A distant companion receives a nearby individual destination";
+            destinations.add(String.format(java.util.Locale.ROOT, "%.3f,%.3f",
+                    follower.targetX(), follower.targetY()));
         }
+        assert destinations.size() == formationIds.length
+                : "Followers must not converge on one leader square or fixed formation slot";
         formation.tick(0.01, 32);
         formation.tick(0.01, 32);
         formation.tick(0.01, 32);
@@ -73,26 +90,26 @@ public final class OwnNpcLayerTest {
         close.followTarget(10, 10);
         close.tick(0.01, 32);
         assert Math.hypot(close.agent(closeIds[0]).targetX() - 10,
-                close.agent(closeIds[0]).targetY() - 10) == 0
-                : "A close follower keeps its naturally reached place instead of a formation slot";
+                close.agent(closeIds[0]).targetY() - 10) > 0.5
+                : "A close follower also receives a personal nearby point instead of stopping at the radius edge";
         var restoredFollowers = new OwnNpcLayer();
         var savedFollower = restoredFollowers.debugSpawn(1, 1, 0).agentId();
         restoredFollowers.restore(OwnNpcCodec.decode(OwnNpcCodec.encode(restoredFollowers.agents())));
         restoredFollowers.followTarget(40, 50, 0);
         assert restoredFollowers.refreshStartingCompanionTargets() == 1
                 && restoredFollowers.orderOf(savedFollower) == OwnNpcOrder.FOLLOW
-                && restoredFollowers.agent(savedFollower).targetX() == 40
-                && restoredFollowers.agent(savedFollower).targetY() == 50
-                : "Saved starting followers restore FOLLOW and receive the leader target";
+                && Math.hypot(restoredFollowers.agent(savedFollower).targetX() - 40,
+                        restoredFollowers.agent(savedFollower).targetY() - 50) > 0.5
+                : "Saved starting followers restore FOLLOW and receive a nearby individual target";
         restoredFollowers.setFollowSpacing("CLOSE");
         restoredFollowers.refreshStartingCompanionTargets();
         double closeRadius = 1.5;
         restoredFollowers.setFollowSpacing("FAR");
         restoredFollowers.refreshStartingCompanionTargets();
         assert Math.hypot(restoredFollowers.agent(savedFollower).targetX() - 40,
-                restoredFollowers.agent(savedFollower).targetY() - 50) == 0
+                restoredFollowers.agent(savedFollower).targetY() - 50) > closeRadius
                 && 4.5 > closeRadius + 0.8
-                : "Spacing profiles are comfort distances, never formation slots";
+                : "Spacing profiles change a comfort band, never a formation slot";
         var healer = new OwnNpcAgent("n4", "own", 0, 0, 0, 0, 0, 2,
                 new NpcState(50, 0.1, 0.1, 0.1, 0.5, false, false, NpcState.Role.GUARD, NpcState.Task.GUARD));
         layer.spawn(healer);

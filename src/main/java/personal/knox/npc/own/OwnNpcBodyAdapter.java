@@ -2,12 +2,97 @@ package personal.knox.npc.own;
 
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 
 /** Java-side body adapter via reflection: no compile-time dependency on Java 25 game classes. */
 public final class OwnNpcBodyAdapter {
+    /**
+     * The renderer calls this small set on every 50 ms locomotion pulse.
+     * Looking them up with Class.getMethod repeatedly was measurable work at
+     * 16–64 active bodies, so resolve once per generated body class.  Missing
+     * methods deliberately remain null: B42 compatibility still uses the
+     * existing fallbacks instead of making a version-specific assumption.
+     */
+    private record MotionApi(Method getX, Method getY, Method getZ,
+                             Method pathToLocationF, Method moveUnmodded,
+                             Method moveForward, Method setDirectionAngle,
+                             Method preupdate, Method update, Method postupdate) { }
+    private static final ClassValue<MotionApi> MOTION_API = new ClassValue<>() {
+        @Override protected MotionApi computeValue(Class<?> type) {
+            return new MotionApi(
+                    publicMethod(type, "getX"), publicMethod(type, "getY"), publicMethod(type, "getZ"),
+                    publicMethod(type, "pathToLocationF", float.class, float.class, float.class),
+                    publicMethod(type, "moveUnmodded", float.class, float.class),
+                    publicMethod(type, "MoveForward", float.class, float.class, float.class, float.class),
+                    publicMethod(type, "setDirectionAngle", float.class),
+                    publicMethod(type, "preupdate"),
+                    publicMethod(type, "update"), publicMethod(type, "postupdate"));
+        }
+    };
+    private record AnimatorApi(Method currentState, Method setState, Method update) { }
+    private record AnimationPlayerApi(Method multiTrack, Method animationClip, Method update) { }
+    private record MultiTrackApi(Method count, Method trackAt) { }
+    private record TrackApi(Method ragdoll, Method blendWeight, Method clip, Method name, Method layer) { }
+    private static final ClassValue<AnimatorApi> ANIMATOR_API = new ClassValue<>() {
+        @Override protected AnimatorApi computeValue(Class<?> type) {
+            return new AnimatorApi(publicMethod(type, "getCurrentStateName"),
+                    publicMethod(type, "setState", String.class), publicMethod(type, "update", float.class));
+        }
+    };
+    private static final ClassValue<AnimationPlayerApi> ANIMATION_PLAYER_API = new ClassValue<>() {
+        @Override protected AnimationPlayerApi computeValue(Class<?> type) {
+            return new AnimationPlayerApi(publicMethod(type, "getMultiTrack"),
+                    publicMethod(type, "getAnimationClip"), publicMethod(type, "Update"));
+        }
+    };
+    private static final ClassValue<MultiTrackApi> MULTI_TRACK_API = new ClassValue<>() {
+        @Override protected MultiTrackApi computeValue(Class<?> type) {
+            return new MultiTrackApi(publicMethod(type, "getTrackCount"),
+                    publicMethod(type, "getTrackAt", int.class));
+        }
+    };
+    private static final ClassValue<TrackApi> TRACK_API = new ClassValue<>() {
+        @Override protected TrackApi computeValue(Class<?> type) {
+            return new TrackApi(publicMethod(type, "isRagdoll"), publicMethod(type, "getBlendWeight"),
+                    publicMethod(type, "getClip"), publicMethod(type, "getName"), publicMethod(type, "getLayerIdx"));
+        }
+    };
+    private static final ClassValue<java.util.Optional<Field>> CLIP_NAME_FIELD = new ClassValue<>() {
+        @Override protected java.util.Optional<Field> computeValue(Class<?> type) {
+            try { return java.util.Optional.of(type.getField("name")); }
+            catch (Throwable ignored) { return java.util.Optional.empty(); }
+        }
+    };
+    /**
+     * B42 keeps the keyboard-derived player motion bit in IsoPlayer rather
+     * than exposing a setter.  Generated companions do not have a keyboard
+     * input pass, therefore cache the inherited field once per generated body
+     * class and publish the already-computed Java locomotion intent directly.
+     * This is strictly visual state: collision and coordinates still travel
+     * through the engine movement calls below.
+     */
+    private static final ClassValue<java.util.Optional<Field>> PLAYER_MOVING_FIELD =
+            new ClassValue<>() {
+                @Override protected java.util.Optional<Field> computeValue(Class<?> type) {
+                    for (Class<?> cursor = type; cursor != null; cursor = cursor.getSuperclass()) {
+                        try {
+                            Field field = cursor.getDeclaredField("isPlayerMoving");
+                            if (field.getType() == boolean.class) {
+                                field.setAccessible(true);
+                                return java.util.Optional.of(field);
+                            }
+                        } catch (NoSuchFieldException ignored) {
+                            // Continue through the generated subtype to IsoPlayer.
+                        } catch (Throwable unavailable) {
+                            return java.util.Optional.empty();
+                        }
+                    }
+                    return java.util.Optional.empty();
+                }
+            };
     private final Map<String, Object> bodies = new HashMap<>();
     // The engine does not tick generated IsoPlayer bodies through its normal
     // player loop. Keep the last requested visual state here so the shared
@@ -17,6 +102,13 @@ public final class OwnNpcBodyAdapter {
     // One diagnostic per body/state only.  Animation failures must be visible
     // during development without turning a per-frame failure into log I/O.
     private final Map<String, String> locomotionDiagnostics = new HashMap<>();
+    // Evidence for the migration away from coordinate-like fallback movement.
+    // Kept per NPC (not per pulse) so diagnostics add no hot-loop log I/O.
+    private final Map<String, String> locomotionDrives = new HashMap<>();
+    // Fallback movement is expressed in tiles/second, not tiles/pulse.  This
+    // lets the Java core receive a frame-rate visual pulse without making a
+    // lower or higher frame rate change companion speed.
+    private final Map<String, Long> locomotionPulseNanos = new HashMap<>();
     private final java.util.Set<String> pinnedBodies = new HashSet<>();
     private final Map<String, NpcIdentity> identities = new HashMap<>();
     private record PathState(double tx, double ty, java.util.List<OwnNpcPathfinder.Point> points, int index) { }
@@ -55,6 +147,7 @@ public final class OwnNpcBodyAdapter {
     private int locomotionCursor;
     private int startingLocomotionCursor;
     private long lastZombieAggro;
+    private static final int ZOMBIE_TARGETER_CAP = 3;
     private boolean preferRussianNames = false;
     private final Map<String, DismantleTask> dismantles = new HashMap<>();
     private record DismantleTask(OwnNpcDismantleJob job, Object object, double x, double y) { }
@@ -196,6 +289,11 @@ public final class OwnNpcBodyAdapter {
             long budgetNanos = syncBudgetMs * 1_000_000L;
             var agentById = new java.util.HashMap<String, OwnNpcAgent>();
             for (var agent : activeAgents) agentById.put(agent.id(), agent);
+            // A visible B42 body is the sole owner of its physical location.
+            // Keep the strategic layer for needs/orders only; otherwise its
+            // coarse two-second step drags a follower back while PathFind is
+            // opening a window or taking a detour.
+            for (var agent : layer.agents()) layer.setEngineDriven(agent.id(), bodies.containsKey(agent.id()));
             var syncOrder = threatFirstOrder(
                     activeAgents.stream().map(OwnNpcAgent::id).toList(),
                     alertUntil, lastAim.keySet(), System.currentTimeMillis(), startAgent);
@@ -320,6 +418,8 @@ public final class OwnNpcBodyAdapter {
         Object body = bodies.remove(id);
         locomotionStates.remove(id);
         locomotionDiagnostics.remove(id);
+        locomotionDrives.remove(id);
+        locomotionPulseNanos.remove(id);
         pathRequests.remove(id);
         pathRequests.removeWaypoint(id);
         pinnedBodies.remove(id);
@@ -683,10 +783,29 @@ public final class OwnNpcBodyAdapter {
         if (body == null) return "id=" + id + " body=missing";
         try {
             return "id=" + id + " " + animationDiagnostic(body)
-                    + " engineMoving=" + body.getClass().getMethod("isMoving").invoke(body);
+                    + " engineMoving=" + body.getClass().getMethod("isMoving").invoke(body)
+                    + " drive=" + locomotionDrives.getOrDefault(id, "not-pulsed");
         } catch (Throwable error) {
             return "id=" + id + " anim=unavailable";
         }
+    }
+
+    /**
+     * Compact, deterministic snapshot for the visible companions.  This is a
+     * diagnostic only: the game loop never allocates it.  Keeping the sample
+     * in Java lets a live test identify one stalled companion without hiding
+     * it behind the leader's successful animation state.
+     */
+    public String partyLocomotionSummary() {
+        var ids = new java.util.ArrayList<>(bodies.keySet());
+        java.util.Collections.sort(ids);
+        var result = new StringBuilder();
+        for (String id : ids) {
+            if (!id.startsWith("debug#")) continue;
+            if (result.length() > 0) result.append(" | ");
+            result.append(locomotionSummary(id));
+        }
+        return result.toString();
     }
 
     /**
@@ -701,7 +820,7 @@ public final class OwnNpcBodyAdapter {
         try {
             String summary = animationDiagnostic(body);
             boolean moving = java.util.regex.Pattern.compile(",moving=true").matcher(summary).find();
-            boolean state = summary.contains("state=defaultWalk") || summary.contains("state=defaultRun");
+            boolean state = summary.contains("state=movement") || summary.contains("state=run");
             boolean clip = summary.contains("clip=Bob_Walk") || summary.contains("clip=Bob_Run");
             return moving && state && clip;
         } catch (Throwable error) {
@@ -709,21 +828,80 @@ public final class OwnNpcBodyAdapter {
         }
     }
 
+    /**
+     * The engine clip actually being played.  IsoGameCharacter/AnimationPlayer
+     * getAnimationClip() returns only the shared-skele debug cache
+     * (currentSharedTrackClip), which stays null outside debug builds; the
+     * live clip lives in AnimationPlayer.getMultiTrack() tracks.  Pick the
+     * non-ragdoll track with the highest blend weight and report its clip
+     * name, falling back to the legacy accessor.
+     */
+    private static String activeClipName(Object player) {
+        try {
+            var playerApi = ANIMATION_PLAYER_API.get(player.getClass());
+            Object multiTrack = invokeCached(playerApi.multiTrack(), player);
+            var multiApi = MULTI_TRACK_API.get(multiTrack.getClass());
+            int count = ((Number) invokeCached(multiApi.count(), multiTrack)).intValue();
+            Object bestTrack = null;
+            float bestWeight = -1f;
+            for (int i = 0; i < count; i++) {
+                Object track = invokeCached(multiApi.trackAt(), multiTrack, i);
+                var trackApi = TRACK_API.get(track.getClass());
+                if ((Boolean) invokeCached(trackApi.ragdoll(), track)) continue;
+                float weight = ((Number) invokeCached(trackApi.blendWeight(), track)).floatValue();
+                if (weight > bestWeight) { bestWeight = weight; bestTrack = track; }
+            }
+            Object clip = bestTrack == null ? null : invokeCached(TRACK_API.get(bestTrack.getClass()).clip(), bestTrack);
+            if (clip != null) return clipName(clip);
+        } catch (Throwable ignored) { }
+        try {
+            Object clip = invokeCached(ANIMATION_PLAYER_API.get(player.getClass()).animationClip(), player);
+            return clip == null ? "none" : clipName(clip);
+        } catch (Throwable ignored) { return "none"; }
+    }
+
+    /**
+     * Bounded evidence for B42 layer arbitration.  The visible idle handgun
+     * track may legitimately coexist with a locomotion track, so the first
+     * (highest-weight) clip alone is not enough to diagnose why walk was not
+     * rendered.  This is read-only and emitted only by existing diagnostics.
+     */
+    private static String animationTracks(Object player) {
+        try {
+            Object multiTrack = invokeCached(ANIMATION_PLAYER_API.get(player.getClass()).multiTrack(), player);
+            var multiApi = MULTI_TRACK_API.get(multiTrack.getClass());
+            int count = Math.min(12, ((Number) invokeCached(multiApi.count(), multiTrack)).intValue());
+            var out = new StringBuilder("[");
+            for (int i = 0; i < count; i++) {
+                if (i > 0) out.append('|');
+                Object track = invokeCached(multiApi.trackAt(), multiTrack, i);
+                var trackApi = TRACK_API.get(track.getClass());
+                Object clip = invokeCached(trackApi.clip(), track);
+                String clipName = clip == null ? "none" : clipName(clip);
+                Object name = invokeCached(trackApi.name(), track);
+                float weight = ((Number) invokeCached(trackApi.blendWeight(), track)).floatValue();
+                int layer = ((Number) invokeCached(trackApi.layer(), track)).intValue();
+                out.append(layer).append(':').append(name).append(':').append(clipName)
+                        .append('@').append(String.format(java.util.Locale.ROOT, "%.2f", weight));
+            }
+            return out.append(']').toString();
+        } catch (Throwable ignored) { return "[]"; }
+    }
+
     /** Read-only B42 animation probe used to diagnose visual movement safely. */
     private String animationDiagnostic(Object body) {
         try {
             Object animator = body.getClass().getMethod("getAdvancedAnimator").invoke(body);
-            String state = animator == null ? "none" : String.valueOf(animator.getClass()
-                    .getMethod("getCurrentStateName").invoke(animator));
+            String state = animator == null ? "none" : String.valueOf(invokeCached(
+                    ANIMATOR_API.get(animator.getClass()).currentState(), animator));
             boolean moving = (boolean) body.getClass().getMethod("isMoving").invoke(body);
             boolean playerMoving = (boolean) body.getClass().getMethod("isPlayerMoving").invoke(body);
             Object player = body.getClass().getMethod("getAnimationPlayer").invoke(body);
             if (player == null) return "state=" + state + ",moving=" + moving
                     + ",playerMoving=" + playerMoving + ",clip=none";
-            Object clip = player.getClass().getMethod("getAnimationClip").invoke(player);
-            String clipName = clip == null ? "none" : String.valueOf(clip.getClass().getField("name").get(clip));
+            String clipName = activeClipName(player);
             return "state=" + state + ",moving=" + moving + ",playerMoving=" + playerMoving
-                    + ",clip=" + clipName;
+                    + ",clip=" + clipName + ",tracks=" + animationTracks(player);
         } catch (Throwable ignored) { return "unavailable"; }
     }
 
@@ -1347,6 +1525,30 @@ public final class OwnNpcBodyAdapter {
         return best;
     }
 
+    /** Finds the nearest live body that has not reached the local zombie cap. */
+    private Object nearestBodyWithCapacity(double x, double y, double z, double radius,
+                                           java.util.IdentityHashMap<Object, Integer> targeterCounts,
+                                           int targeterCap) {
+        Object best = null;
+        double bestDistance = radius * radius;
+        try {
+            for (var body : bodies.values()) {
+                if (targeterCounts.getOrDefault(body, 0) >= targeterCap) continue;
+                try {
+                    if ((boolean) body.getClass().getMethod("isDead").invoke(body)) continue;
+                } catch (NoSuchMethodException ignored) { }
+                double bx = ((Number) body.getClass().getMethod("getX").invoke(body)).doubleValue();
+                double by = ((Number) body.getClass().getMethod("getY").invoke(body)).doubleValue();
+                double bz = ((Number) body.getClass().getMethod("getZ").invoke(body)).doubleValue();
+                if (Math.abs(bz - z) > 0.6) continue;
+                double dx = bx - x, dy = by - y;
+                double distance = dx * dx + dy * dy;
+                if (distance < bestDistance) { best = body; bestDistance = distance; }
+            }
+        } catch (Throwable ignored) { }
+        return best;
+    }
+
     /** Runs once per NPC runtime cycle, not once per zombie frame from Lua. */
     public int retargetZombies(boolean enabled) {
         if (!enabled) return 0;
@@ -1360,25 +1562,38 @@ public final class OwnNpcBodyAdapter {
             double[] player = playerPosition();
             if (cell == null || player == null || bodies.isEmpty()) return 0;
             Object playerBody = Class.forName("zombie.characters.IsoPlayer").getMethod("getInstance").invoke(null);
-            for (var entry : zombieSnapshotNear(cell, player[0], player[1], 40)) {
+            var nearbyZombies = zombieSnapshotNear(cell, player[0], player[1], 40);
+            var targeterCounts = new java.util.IdentityHashMap<Object, Integer>();
+            for (var entry : nearbyZombies) {
+                Object existing = entry[0].getClass().getMethod("getTarget").invoke(entry[0]);
+                if (existing != null) targeterCounts.merge(existing, 1, Integer::sum);
+            }
+            for (var entry : nearbyZombies) {
                 Object zombie = entry[0];
                 double zx = (double) entry[1], zy = (double) entry[2];
                 double zz = ((Number) zombie.getClass().getMethod("getZ").invoke(zombie)).doubleValue();
                 Object target = zombie.getClass().getMethod("getTarget").invoke(zombie);
-                Object candidate = nearestBody(zx, zy, zz, 12);
+                Object candidate = nearestBodyWithCapacity(zx, zy, zz, 12, targeterCounts, ZOMBIE_TARGETER_CAP);
                 double ownDistance = candidate == null ? 1_000_000_000d : Math.hypot(
                         ((Number) candidate.getClass().getMethod("getX").invoke(candidate)).doubleValue() - zx,
                         ((Number) candidate.getClass().getMethod("getY").invoke(candidate)).doubleValue() - zy);
                 double playerDistance = Math.hypot(player[0] - zx, player[1] - zy);
                 boolean currentOwn = !bodyId(target).isEmpty();
                 boolean currentOther = target != null && target != playerBody && !currentOwn;
-                var choice = ZombieTargetPolicy.choose(currentOwn, currentOther, playerDistance, ownDistance, 12, 16);
+                int playerTargeters = targeterCounts.getOrDefault(playerBody, 0);
+                int ownTargeters = candidate == null ? ZOMBIE_TARGETER_CAP : targeterCounts.getOrDefault(candidate, 0);
+                var choice = ZombieTargetPolicy.choose(currentOwn, currentOther, playerDistance, ownDistance,
+                        playerTargeters, ownTargeters, 12, 16, ZOMBIE_TARGETER_CAP);
                 if (currentOwn && choice == ZombieTargetPolicy.Choice.KEEP) alertedIds.add(bodyId(target));
-                if (choice != ZombieTargetPolicy.Choice.OWN_NPC || candidate == target) continue;
-                zombie.getClass().getMethod("setTarget", Class.forName("zombie.iso.IsoMovingObject")).invoke(zombie, candidate);
-                zombie.getClass().getMethod("pathToCharacter", Class.forName("zombie.characters.IsoGameCharacter")).invoke(zombie, candidate);
+                Object next = choice == ZombieTargetPolicy.Choice.OWN_NPC ? candidate
+                        : choice == ZombieTargetPolicy.Choice.PLAYER ? playerBody : null;
+                if (next == null || next == target || choice == ZombieTargetPolicy.Choice.KEEP) continue;
+                zombie.getClass().getMethod("setTarget", Class.forName("zombie.iso.IsoMovingObject")).invoke(zombie, next);
+                zombie.getClass().getMethod("pathToCharacter", Class.forName("zombie.characters.IsoGameCharacter")).invoke(zombie, next);
+                if (target != null) targeterCounts.merge(target, -1, Integer::sum);
+                targeterCounts.merge(next, 1, Integer::sum);
                 changed++;
-                alertedIds.add(bodyId(candidate));
+                if (choice == ZombieTargetPolicy.Choice.OWN_NPC) alertedIds.add(bodyId(candidate));
             }
         } catch (Throwable error) {
             System.out.println("[PersonalKnox][zombie-aggro] error=" + error.getClass().getSimpleName());
@@ -2119,8 +2334,9 @@ public final class OwnNpcBodyAdapter {
 
     private double bodyDistance(Object body, double x, double y) {
         try {
-            double bx = ((Number) body.getClass().getMethod("getX").invoke(body)).doubleValue();
-            double by = ((Number) body.getClass().getMethod("getY").invoke(body)).doubleValue();
+            MotionApi api = MOTION_API.get(body.getClass());
+            double bx = cachedCoordinate(api.getX(), body);
+            double by = cachedCoordinate(api.getY(), body);
             return Math.hypot(bx - x, by - y);
         } catch (Throwable ignored) { return 0; }
     }
@@ -2133,10 +2349,11 @@ public final class OwnNpcBodyAdapter {
     private void move(OwnNpcLayer layer, String id, Object body, double x, double y, double z, double tx, double ty, double targetZ) {
         double sx = tx, sy = ty;
         double bx = 0, by = 0;
+        MotionApi motion = MOTION_API.get(body.getClass());
         try {
             Object cell = currentCell();
-            bx = ((Number) body.getClass().getMethod("getX").invoke(body)).doubleValue();
-            by = ((Number) body.getClass().getMethod("getY").invoke(body)).doubleValue();
+            bx = cachedCoordinate(motion.getX(), body);
+            by = cachedCoordinate(motion.getY(), body);
             if (Math.abs(targetZ - z) > 0.4) {
                 if (tryVerticalTraversal(id, body, cell, bx, by, z, targetZ)) return;
                 double[] stair = findStairs(cell, bx, by, z);
@@ -2151,14 +2368,19 @@ public final class OwnNpcBodyAdapter {
                 }
             }
             if (!passable(cell, bx, by, z, tx, ty)) {
-                // Start the engine's own traversal state instead of moving the
-                // body across a blocked edge ourselves.  The next pulses wait
-                // for that state to complete, just like a player action.
-                if (tryEdgeTraversal(id, body, cell, bx, by, z, tx, ty)) return;
+                // Never operate a distant window merely because it is on the
+                // direct line to the leader.  Knox pathfinds first, walks to
+                // the next edge, then starts its OpenWindow/Climb action at
+                // that *adjacent* edge.  The earlier order made a follower
+                // repeatedly open a far window while it was still in another
+                // room, which looked like a pathfinding freeze.
                 var step = pathStep(id, cell, bx, by, z, tx, ty);
                 if (step != null) {
                     sx = step[0];
                     sy = step[1];
+                } else if (isAdjacentEdge(bx, by, tx, ty)
+                        && tryEdgeTraversal(id, body, cell, bx, by, z, tx, ty)) {
+                    return;
                 } else if (passable(cell, bx, by, z, x, by)) {
                     sy = by;
                 } else if (passable(cell, bx, by, z, bx, y)) {
@@ -2191,8 +2413,7 @@ public final class OwnNpcBodyAdapter {
         double dy = sy - by;
         if (Math.hypot(dx, dy) > 0.6) {
             if (pathRequests.requestWaypoint(id, tx, ty, sx, sy, targetZ, System.nanoTime())) {
-                try { body.getClass().getMethod("pathToLocationF", float.class, float.class, float.class)
-                        .invoke(body, (float) sx, (float) sy, (float) targetZ); }
+                try { invokeCached(motion.pathToLocationF(), body, (float) sx, (float) sy, (float) targetZ); }
                 catch (Throwable ignored) { }
             }
             // Generated NPCs are IsoPlayer subclasses but are not registered as
@@ -2203,51 +2424,68 @@ public final class OwnNpcBodyAdapter {
             // usual movement path.  It follows the collision-checked waypoint
             // above; this is not a coordinate teleport.
             double distance = Math.hypot(dx, dy);
-            // The follow bridge runs every 50 ms (100 ms at low FPS).  Keep the
-            // same walking pace as the former 0.55/250 ms pulse, but distribute
-            // it into small engine moves so the model blend does not visibly
-            // jump from formation point to formation point.
+            // The follow bridge is frame-rate paced.  Keep fallback speed in
+            // tiles/second so smaller visual pulses smooth the body rather
+            // than accelerating it; the native input route uses B42's own
+            // time delta and ignores this value.
             // If an NPC falls well behind its assigned slot, use a bounded run
             // to regroup.  It returns to walking as soon as it is near the
             // formation, avoiding permanent sprinting and expensive replans.
-            boolean running = Math.hypot(tx - bx, ty - by) > 5.0;
-            double maxStep = running ? 0.19 : 0.11;
-            float step = (float) Math.min(maxStep, distance);
-            boolean moved = false;
-            if (distance > 1e-6) {
+            // Match Knox's boundary exactly: its SetRunningAction enables run
+            // when the leader is at least five tiles away.  Vector delivery is
+            // still our Java-only B42 implementation.
+            boolean running = Math.hypot(tx - bx, ty - by) >= 5.0;
+            float step = fallbackStep(id, running, distance);
+            try { invokeCached(motion.setDirectionAngle(), body, (float) Math.toDegrees(Math.atan2(dy, dx))); }
+            catch (Throwable ignored) { }
+            invoke(body, "setVariable", new Class<?>[]{String.class, boolean.class}, "bPathfind", false);
+            // Knox-style primary route: publish Java pending controls and let
+            // B42's ordinary player input/update/postupdate consume them.  A
+            // generated body is not in the local-player list, therefore this
+            // adapter advances that normal engine cycle explicitly.  The
+            // order is the same lifecycle Knox reaches through its NPC player
+            // update: preupdate prepares PathFind/animation inputs, update
+            // consumes our pending vector, and postupdate commits the model.
+            OwnNpcAnimationIntent.setMotion(body, (float) (dx / distance), (float) (dy / distance), running);
+            try { invokeCached(motion.preupdate(), body); } catch (Throwable ignored) { }
+            try { invokeCached(motion.update(), body); } catch (Throwable ignored) { }
+            try { invokeCached(motion.postupdate(), body); } catch (Throwable ignored) { }
+            boolean movedByInput = false;
+            try {
+                double afterX = cachedCoordinate(motion.getX(), body);
+                double afterY = cachedCoordinate(motion.getY(), body);
+                movedByInput = Math.hypot(afterX - bx, afterY - by) > 1e-4;
+            } catch (Throwable ignored) { }
+            // Compatibility fallback only: should an engine variant reject a
+            // generated input body, retain the old small collision-checked
+            // engine move rather than freezing a companion.  Never run it on
+            // top of a successful input step.
+            if (!movedByInput && distance > 1e-6) {
+                boolean moved = false;
                 try {
-                    body.getClass().getMethod("moveUnmodded", float.class, float.class)
-                            .invoke(body, (float) (dx / distance * step), (float) (dy / distance * step));
+                    invokeCached(motion.moveUnmodded(), body,
+                            (float) (dx / distance * step), (float) (dy / distance * step));
                     moved = true;
                 } catch (Throwable ignored) { }
+                if (!moved) {
+                    try { invokeCached(motion.moveForward(), body, 0.14f, (float) dx, (float) dy, 0f); }
+                    catch (Throwable ignored) { }
+                }
+                try { invokeCached(motion.postupdate(), body); } catch (Throwable ignored) { }
             }
-            // B42 variants without moveUnmodded retain the previous safe engine
-            // request as a compatibility fallback.
-            if (!moved) {
-                try { body.getClass().getMethod("MoveForward", float.class, float.class, float.class, float.class)
-                        .invoke(body, 0.14f, (float) dx, (float) dy, 0f); }
-                catch (Throwable ignored) { }
-            }
-            invoke(body, "setDirectionAngle", new Class<?>[]{float.class}, (float) Math.toDegrees(Math.atan2(dy, dx)));
-            invoke(body, "setVariable", new Class<?>[]{String.class, boolean.class}, "bPathfind", false);
-            // Generated IsoPlayer bodies are not in the normal local-player
-            // update list, so advance ordinary housekeeping explicitly.
-            // updateMovementFromInput reads the generated body's read-only
-            // isMoving callback.  Publish intent before that engine update.
-            OwnNpcAnimationIntent.setMoving(body, true);
-            try { body.getClass().getMethod("update").invoke(body); } catch (Throwable ignored) { }
-            // moveUnmodded writes nextX/nextY.  The normal IsoCell loop commits
-            // them to x/y in postupdate(), but generated non-local IsoPlayers
-            // are deliberately outside that loop.  Commit the bounded,
-            // collision-checked request here so following is real movement,
-            // not only a rotating animation request.
-            try { body.getClass().getMethod("postupdate").invoke(body); } catch (Throwable ignored) { }
+            // This bounded diagnostic lets the game scenario prove which
+            // movement route was actually used.  A successful input route is
+            // the Java port of Knox's pending-controls model; the fallback is
+            // deliberately retained only until B42 acceptance is complete.
+            locomotionDrives.put(id, movedByInput ? "stock-input" : "engine-step-fallback");
             // postupdate can restore the default idle graph for a non-local
             // IsoPlayer.  Select the stock locomotion node afterwards so it
             // remains active until the next movement pulse.
             animateLocomotion(id, body, true, running);
             syncLiveBodyPosition(layer, id, body);
         } else {
+            locomotionDrives.put(id, "idle");
+            OwnNpcAnimationIntent.setMotion(body, 0f, 0f, false);
             invoke(body, "setVariable", new Class<?>[]{String.class, boolean.class}, "bMoving", false);
             invoke(body, "setVariable", new Class<?>[]{String.class, boolean.class}, "bRunning", false);
             invoke(body, "setMoving", new Class<?>[]{boolean.class}, false);
@@ -2260,9 +2498,10 @@ public final class OwnNpcBodyAdapter {
     private static void syncLiveBodyPosition(OwnNpcLayer layer, String id, Object body) {
         if (layer == null) return;
         try {
-            double x = ((Number) body.getClass().getMethod("getX").invoke(body)).doubleValue();
-            double y = ((Number) body.getClass().getMethod("getY").invoke(body)).doubleValue();
-            double z = ((Number) body.getClass().getMethod("getZ").invoke(body)).doubleValue();
+            MotionApi api = MOTION_API.get(body.getClass());
+            double x = cachedCoordinate(api.getX(), body);
+            double y = cachedCoordinate(api.getY(), body);
+            double z = cachedCoordinate(api.getZ(), body);
             layer.syncBodyPosition(id, x, y, z);
         } catch (Throwable ignored) { }
     }
@@ -2275,9 +2514,20 @@ public final class OwnNpcBodyAdapter {
      * factions that materialise an owned body.
      */
     private void animateLocomotion(String id, Object body, boolean moving, boolean running) {
-        String desired = moving ? (running ? "defaultRun" : "defaultWalk") : "Idle";
+        // AdvancedAnimator state names are B42 AnimSet directory names, not
+        // individual XML node names: player/movement/defaultWalk.xml owns
+        // Bob_Walk, while player/run/defaultRun.xml owns Bob_Run.  "walk"
+        // has no player state directory, so setState("walk") silently left
+        // the idle handgun layer active.  Keep these names aligned with the
+        // shipped AnimSets rather than inventing a parallel graph.
+        String desired = moving ? (running ? "run" : "movement") : "idle";
         try {
             OwnNpcAnimationIntent.setMoving(body, moving);
+            // updateMovementFromInput clears this flag for a generated player
+            // because it has no local controller.  Set it after that update
+            // (this method is deliberately called afterwards) so B42's stock
+            // walk/run graph sees the same state a real player would expose.
+            setEnginePlayerMoving(body, moving);
             invoke(body, "setVariable", new Class<?>[]{String.class, boolean.class}, "bMoving", moving);
             invoke(body, "setVariable", new Class<?>[]{String.class, boolean.class}, "bRunning", running);
             invoke(body, "setVariable", new Class<?>[]{String.class, boolean.class}, "isRunning", running);
@@ -2288,40 +2538,47 @@ public final class OwnNpcBodyAdapter {
             invoke(body, "setAnimated", new Class<?>[]{boolean.class}, true);
             Object animator = body.getClass().getMethod("getAdvancedAnimator").invoke(body);
             if (animator == null) return;
+            var animatorApi = ANIMATOR_API.get(animator.getClass());
             String current = animatorState(animator);
             boolean stateChanged = !desired.equals(locomotionStates.put(id, desired));
             // IsoPlayer's non-local update can restore Idle between pulses.
             // Re-select only when the engine actually differs, rather than
             // restarting a clip unconditionally every 50 ms.
             if (stateChanged || !desired.equals(current)) {
-                animator.getClass().getMethod("setState", String.class).invoke(animator, desired);
+                invokeCached(animatorApi.setState(), animator, desired);
             }
-            animator.getClass().getMethod("update", float.class).invoke(animator, 1f);
-            // isMoving is a read-only B42 callback backed by player input, so
-            // a generated NPC cannot safely supply it.  Start the same stock
-            // Bob clip selected by the movement graph and advance its own
-            // animation player instead.  This is local to our body, avoids an
-            // input hook, and runs only on a state transition plus one bounded
-            // model update per movement pulse.
+            invokeCached(animatorApi.update(), animator, 1f);
+            // The root "walk"/"run" state owns the whole Bob_Walk/Bob_Run
+            // blend tree through the bMoving/bRunning/WalkSpeed variables
+            // published above; AnimationPlayer.play("Bob_Walk") is not a valid
+            // shortcut because skinningData.animationClips does not contain
+            // the bare names (it returns null and leaves no clip selected).
+            // Advance the model so the newly selected state takes effect, and
+            // report the engine-selected clip so acceptance evidence stays
+            // in the core.
             Object player = body.getClass().getMethod("getAnimationPlayer").invoke(body);
-            if (player != null && moving) {
-                Object clip = player.getClass().getMethod("getAnimationClip").invoke(player);
-                if (stateChanged || clip == null) {
-                    String clipName = running ? "Bob_Run" : "Bob_Walk";
-                    player.getClass().getMethod("play", String.class, boolean.class)
-                            .invoke(player, clipName, true);
-                    Object selected = player.getClass().getMethod("getAnimationClip").invoke(player);
-                    if (selected == null) {
-                        reportLocomotionDiagnostic(id, "clip-not-selected:" + clipName);
-                    }
+            if (player != null) {
+                invokeCached(ANIMATION_PLAYER_API.get(player.getClass()).update(), player);
+                if (moving && "none".equals(activeClipName(player))) {
+                    reportLocomotionDiagnostic(id, "clip-not-selected:state=" + desired);
                 }
-                player.getClass().getMethod("Update").invoke(player);
             }
         } catch (Throwable error) {
             reportLocomotionDiagnostic(id, error.getClass().getSimpleName() + ":"
                     + String.valueOf(error.getMessage()));
             // Rendering remains optional: a missing animation API must never
             // prevent the shared movement service from reaching its destination.
+        }
+    }
+
+    private static void setEnginePlayerMoving(Object body, boolean moving) {
+        if (body == null || !OwnNpcAnimationIntent.registered(body)) return;
+        try {
+            var field = PLAYER_MOVING_FIELD.get(body.getClass());
+            if (field.isPresent()) field.get().setBoolean(body, moving);
+        } catch (Throwable ignored) {
+            // Animation is optional.  Unsupported engine variants keep the
+            // collision-safe movement path and are reported by diagnostics.
         }
     }
 
@@ -2333,7 +2590,7 @@ public final class OwnNpcBodyAdapter {
 
     private static String animatorState(Object animator) {
         try {
-            Object state = animator.getClass().getMethod("getCurrentStateName").invoke(animator);
+            Object state = invokeCached(ANIMATOR_API.get(animator.getClass()).currentState(), animator);
             return state == null ? "" : String.valueOf(state);
         } catch (Throwable ignored) {
             // Lightweight JVM test doubles need only setState/update; the real
@@ -2451,8 +2708,13 @@ public final class OwnNpcBodyAdapter {
     private boolean tryEdgeTraversal(String id, Object body, Object cell,
             double x, double y, double z, double tx, double ty) {
         try {
+            if (!isAdjacentEdge(x, y, tx, ty)) return false;
             long now = System.nanoTime();
-            if (isClimbing(body) || now < traversalRetryAt.getOrDefault(id, 0L)) return true;
+            // Knox does not toggle a window every behaviour-tree tick.  It
+            // enters B42 OpenWindowState once and keeps returning RUNNING
+            // until the engine finishes that state; only then may it inspect
+            // whether the window actually opened and continue with climb.
+            if (isTraversalAction(body) || now < traversalRetryAt.getOrDefault(id, 0L)) return true;
             Object a = cell.getClass().getMethod("getGridSquare", int.class, int.class, int.class)
                     .invoke(cell, (int) x, (int) y, (int) z);
             Object b = cell.getClass().getMethod("getGridSquare", int.class, int.class, int.class)
@@ -2463,10 +2725,14 @@ public final class OwnNpcBodyAdapter {
                 boolean open = (boolean) window.getClass().getMethod("isOpen").invoke(window);
                 boolean locked = (boolean) window.getClass().getMethod("isLocked").invoke(window);
                 if (!open && !locked) {
-                    window.getClass().getMethod("ToggleWindow", Class.forName("zombie.characters.IsoGameCharacter"))
-                            .invoke(window, body);
-                    traversalRetryAt.put(id, now + 1_000_000_000L);
-                    System.out.println("[PersonalKnox][own-traversal] " + id + " open-window");
+                    // Match Knox OpenWindowAction: this starts the character
+                    // action/state instead of directly toggling the object.
+                    // ToggleWindow could be reissued while an NPC was still
+                    // approaching, leaving it stuck at the same window.
+                    body.getClass().getMethod("openWindow", Class.forName("zombie.iso.objects.IsoWindow"))
+                            .invoke(body, window);
+                    traversalRetryAt.put(id, now + 4_000_000_000L);
+                    System.out.println("[PersonalKnox][own-traversal] " + id + " open-window-action");
                     return true;
                 }
                 if (open) {
@@ -2489,6 +2755,23 @@ public final class OwnNpcBodyAdapter {
             }
         } catch (Throwable ignored) { }
         return false;
+    }
+
+    /** Traversal actions are valid only across one physical grid edge. */
+    static boolean isAdjacentEdge(double x, double y, double tx, double ty) {
+        double dx = Math.abs(Math.floor(tx) - Math.floor(x));
+        double dy = Math.abs(Math.floor(ty) - Math.floor(y));
+        return dx <= 1d && dy <= 1d && (dx > 0d || dy > 0d);
+    }
+
+    private static boolean isTraversalAction(Object body) {
+        if (isClimbing(body)) return true;
+        try {
+            Class<?> state = Class.forName("zombie.ai.State");
+            Class<?> open = Class.forName("zombie.ai.states.OpenWindowState");
+            Object instance = open.getMethod("instance").invoke(null);
+            return (boolean) body.getClass().getMethod("isCurrentState", state).invoke(body, instance);
+        } catch (Throwable ignored) { return false; }
     }
 
     private static boolean isClimbing(Object body) {
@@ -2546,21 +2829,67 @@ public final class OwnNpcBodyAdapter {
         try {
             Object objects = square.getClass().getMethod("getObjects").invoke(square);
             int size = (int) objects.getClass().getMethod("size").invoke(objects);
-            Class<?> doorClass = Class.forName("zombie.iso.objects.IsoDoor");
             for (int i = 0; i < size; i++) {
                 Object object = objects.getClass().getMethod("get", int.class).invoke(objects, i);
-                if (doorClass.isInstance(object)) {
-                    boolean open = (boolean) object.getClass().getMethod("isOpen").invoke(object);
-                    boolean locked = (boolean) object.getClass().getMethod("isLocked").invoke(object);
-                    if (!open && !locked) {
-                        // The engine method updates the door edge and pathing
-                        // state; direct setOpen leaves stale collision data.
-                        object.getClass().getMethod("ToggleDoorSilent").invoke(object);
-                    }
-                    return;
+                if (!isDoorObject(object)) continue;
+                boolean open = (boolean) object.getClass().getMethod("isOpen").invoke(object);
+                boolean locked = (boolean) object.getClass().getMethod("isLocked").invoke(object);
+                boolean barricaded = (boolean) object.getClass().getMethod("isBarricaded").invoke(object);
+                if (canOpenDoor(true, open, locked, barricaded)) {
+                    // The engine method updates the door edge and pathing
+                    // state; direct setOpen leaves stale collision data.
+                    object.getClass().getMethod("ToggleDoorSilent").invoke(object);
                 }
+                return;
             }
         } catch (Throwable ignored) { }
+    }
+
+    /** Matches Knox's door check: normal doors and door-shaped thumpables. */
+    private static boolean isDoorObject(Object object) {
+        if (object == null) return false;
+        try {
+            if (Class.forName("zombie.iso.objects.IsoDoor").isInstance(object)) return true;
+            if (!Class.forName("zombie.iso.objects.IsoThumpable").isInstance(object)) return false;
+            return (boolean) object.getClass().getMethod("isDoor").invoke(object);
+        } catch (Throwable ignored) { return false; }
+    }
+
+    /** Pure policy used by the reflection bridge and covered without B42 objects. */
+    static boolean canOpenDoor(boolean door, boolean open, boolean locked, boolean barricaded) {
+        return door && !open && !locked && !barricaded;
+    }
+
+    private float fallbackStep(String id, boolean running, double distance) {
+        long now = System.nanoTime();
+        Long previous = locomotionPulseNanos.put(id, now);
+        // The nominal initial 50 ms response and later pulses are both
+        // subdivided to at most 18 ms: this fallback is used only when B42
+        // declines the stock input vector, and a debugger hitch must never
+        // turn into a visibly teleport-like coordinate jump.
+        double seconds = previous == null ? 0.050 : (now - previous) / 1_000_000_000.0;
+        seconds = Math.max(0.012, Math.min(0.018, seconds));
+        double speed = running ? 3.8 : 2.2;
+        return (float) Math.min(speed * seconds, distance);
+    }
+
+    private static Method publicMethod(Class<?> type, String name, Class<?>... types) {
+        try { return type.getMethod(name, types); }
+        catch (Throwable ignored) { return null; }
+    }
+
+    private static Object invokeCached(Method method, Object target, Object... args) throws ReflectiveOperationException {
+        if (method == null) throw new NoSuchMethodException();
+        return method.invoke(target, args);
+    }
+
+    private static double cachedCoordinate(Method method, Object body) throws ReflectiveOperationException {
+        return ((Number) invokeCached(method, body)).doubleValue();
+    }
+
+    private static String clipName(Object clip) throws IllegalAccessException {
+        var field = CLIP_NAME_FIELD.get(clip.getClass());
+        return field.isPresent() ? String.valueOf(field.get().get(clip)) : "none";
     }
 
     private static void call(Object target, String name) {
