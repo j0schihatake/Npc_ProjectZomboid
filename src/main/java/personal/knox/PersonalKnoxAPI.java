@@ -231,7 +231,7 @@ public final class PersonalKnoxAPI {
 
     public String ownCommand(String id, String mode, double x, double y, double z) {
         String order = mode == null ? "" : mode.toUpperCase(java.util.Locale.ROOT);
-        ownLayer.order(id, personal.knox.npc.own.OwnNpcOrder.valueOf(order), x, y);
+        ownLayer.order(id, resolveOwnOrder(order, id), x, y);
         if ("FOLLOW".equals(order)) ownLayer.followTarget(x, y, z);
         applyOwnCommandNow();
         System.out.println("[PersonalKnox][own-command] id=" + id + " order=" + order);
@@ -240,7 +240,7 @@ public final class PersonalKnoxAPI {
 
     public int ownCommandAll(String mode, double x, double y, double z) {
         String order = mode == null ? "" : mode.toUpperCase(java.util.Locale.ROOT);
-        var value = personal.knox.npc.own.OwnNpcOrder.valueOf(order);
+        var value = resolveOwnOrder(order, "all");
         int count = 0;
         for (var agent : ownLayer.agents()) {
             ownLayer.order(agent.id(), value, x, y);
@@ -250,6 +250,22 @@ public final class PersonalKnoxAPI {
         applyOwnCommandNow();
         System.out.println("[PersonalKnox][own-command] all=" + count + " order=" + order);
         return count;
+    }
+
+    /**
+     * A-Life order ids (lowercase, e.g. "regroup", "hold_there") map onto the
+     * own-NPC order enum through the ported squad policy; the legacy 5 enum
+     * names keep their direct valueOf contract.
+     */
+    private static personal.knox.npc.own.OwnNpcOrder resolveOwnOrder(String order, String who) {
+        try {
+            return personal.knox.npc.own.OwnNpcOrder.valueOf(order);
+        } catch (IllegalArgumentException legacyNameOnly) {
+            if (personal.knox.npc.own.OwnNpcSquadPolicy.orderKnown(order.toLowerCase(java.util.Locale.ROOT))) {
+                return personal.knox.npc.own.OwnNpcSquadPolicy.orderOf(order.toLowerCase(java.util.Locale.ROOT));
+            }
+            throw new IllegalArgumentException("Unknown own-NPC order: " + order);
+        }
     }
 
     /** Commands are user-visible: refresh formation and body paths without waiting for the 2s runtime cadence. */
