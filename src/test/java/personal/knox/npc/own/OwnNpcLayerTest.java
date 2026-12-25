@@ -40,6 +40,10 @@ public final class OwnNpcLayerTest {
         assert Math.hypot(layer.agent("n1").targetX() - 60, layer.agent("n1").targetY() - 60) < 4
                 : "FOLLOW returns to the leader proximity band";
         assert layer.agent("n1").x() > 0 : "FOLLOW moves toward follow target";
+        layer.order("n1", -20, -20); // temporary combat-retreat target
+        assert layer.requestFollowRefresh("n1") && layer.refreshFollowTargets() == 1
+                && Math.hypot(layer.agent("n1").targetX() - 60, layer.agent("n1").targetY() - 60) < 4
+                : "A temporary retreat must rejoin the same leader without replacing FOLLOW";
 
         var engineDriven = new OwnNpcLayer();
         engineDriven.spawn(new OwnNpcAgent("engine", "own", 2, 3, 0, 20, 3, 1, state));
@@ -101,6 +105,18 @@ public final class OwnNpcLayerTest {
                 && Math.hypot(restoredFollowers.agent(savedFollower).targetX() - 40,
                         restoredFollowers.agent(savedFollower).targetY() - 50) > 0.5
                 : "Saved starting followers restore FOLLOW and receive a nearby individual target";
+        double stableTargetX = restoredFollowers.agent(savedFollower).targetX();
+        double stableTargetY = restoredFollowers.agent(savedFollower).targetY();
+        restoredFollowers.followTarget(40.25, 50.25, 0);
+        assert restoredFollowers.refreshStartingCompanionTargets() == 0
+                && restoredFollowers.agent(savedFollower).targetX() == stableTargetX
+                && restoredFollowers.agent(savedFollower).targetY() == stableTargetY
+                : "A frame-sized leader move must not restart a follower path";
+        restoredFollowers.followTarget(41.25, 50.25, 0);
+        assert restoredFollowers.refreshStartingCompanionTargets() == 1
+                && Math.hypot(restoredFollowers.agent(savedFollower).targetX() - stableTargetX,
+                        restoredFollowers.agent(savedFollower).targetY() - stableTargetY) > 0.5
+                : "A meaningful leader move refreshes the personal destination";
         restoredFollowers.setFollowSpacing("CLOSE");
         restoredFollowers.refreshStartingCompanionTargets();
         double closeRadius = 1.5;
@@ -110,6 +126,33 @@ public final class OwnNpcLayerTest {
                 restoredFollowers.agent(savedFollower).targetY() - 50) > closeRadius
                 && 4.5 > closeRadius + 0.8
                 : "Spacing profiles change a comfort band, never a formation slot";
+        restoredFollowers.followTarget(43, 50, 0);
+        assert restoredFollowers.refreshStartingCompanionTargets((id, leaderX, leaderY, leaderZ, radius, agents) ->
+                new double[]{leaderX + 0.5, leaderY - 0.5}) == 1
+                && restoredFollowers.agent(savedFollower).targetX() == 43.5
+                && restoredFollowers.agent(savedFollower).targetY() == 49.5
+                : "A shared live follow-point resolver overrides only the destination selection";
+        var alifeFollowers = new OwnNpcLayer();
+        var alifeLeader = new OwnNpcAgent("alife-leader", "faction", 60, 70, 1, 60, 70, 1,
+                new NpcState(100, 0.1, 0.1, 0.1, 0.8, false, false, NpcState.Role.GUARD, NpcState.Task.GUARD));
+        var alifeFollower = new OwnNpcAgent("alife-member", "faction", 54, 70, 1, 60, 70, 1,
+                new NpcState(100, 0.1, 0.1, 0.1, 0.8, false, false, NpcState.Role.GUARD, NpcState.Task.FOLLOW));
+        alifeFollowers.spawn(alifeLeader);
+        alifeFollowers.spawn(alifeFollower);
+        alifeFollowers.followLeader("alife-member", "alife-leader");
+        assert alifeFollowers.refreshFollowTargets((id, x, y, z, radius, agents) ->
+                new double[]{x + 0.5, y - 0.5}) == 1
+                && alifeFollowers.agent("alife-member").targetX() == 60.5
+                && alifeFollowers.agent("alife-member").targetY() == 69.5
+                : "Materialised A-Life followers must use the same Java follow-point resolver";
+        assert alifeFollowers.refreshFollowTargets((id, x, y, z, radius, agents) ->
+                new double[]{x + 0.5, y - 0.5}) == 0
+                : "A stationary A-Life leader must not restart a follower path every pulse";
+        alifeFollowers.syncBodyPosition("alife-leader", 61, 70, 1);
+        assert alifeFollowers.refreshFollowTargets((id, x, y, z, radius, agents) ->
+                new double[]{x + 0.5, y - 0.5}) == 1
+                && alifeFollowers.agent("alife-member").targetX() == 61.5
+                : "A material A-Life leader movement refreshes the shared follow point";
         var healer = new OwnNpcAgent("n4", "own", 0, 0, 0, 0, 0, 2,
                 new NpcState(50, 0.1, 0.1, 0.1, 0.5, false, false, NpcState.Role.GUARD, NpcState.Task.GUARD));
         layer.spawn(healer);

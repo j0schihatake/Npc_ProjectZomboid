@@ -15,6 +15,15 @@ public final class ZombieTargetPolicyTest {
                 : "A closer living player takes priority over a distant retained NPC";
         assert ZombieTargetPolicy.choose(true, false, 8, 4, 12, 16) == ZombieTargetPolicy.Choice.KEEP
                 : "Keep a current companion target while it remains the nearest living target";
+        assert ZombieTargetPolicy.choose(false, true, false, 5, 4.2, 0, 0, 12, 16, 3)
+                == ZombieTargetPolicy.Choice.KEEP
+                : "A current player target is not replaced by a near-tie companion";
+        assert ZombieTargetPolicy.choose(false, true, false, 8, 4, 0, 0, 12, 16, 3)
+                == ZombieTargetPolicy.Choice.OWN_NPC
+                : "A materially nearer companion still becomes the target";
+        assert ZombieTargetPolicy.choose(true, false, false, 4.8, 5.2, 0, 0, 12, 16, 3)
+                == ZombieTargetPolicy.Choice.KEEP
+                : "A current companion target retains a near-tie player race";
         assert ZombieTargetPolicy.choose(false, true, 1, 1, 12, 16) == ZombieTargetPolicy.Choice.KEEP
                 : "Never steal a non-player target";
         try { ZombieTargetPolicy.choose(false, false, -1, 1, 12, 16); throw new AssertionError("Invalid accepted"); }

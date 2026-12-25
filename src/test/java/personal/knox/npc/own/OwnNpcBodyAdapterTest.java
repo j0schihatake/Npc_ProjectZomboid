@@ -73,6 +73,10 @@ public final class OwnNpcBodyAdapterTest {
             super.moveUnmodded(dx, dy);
         }
     }
+    /** Collision stand-in: the engine accepts lifecycle calls but advances no coordinate. */
+    public static final class StuckMotionBody extends Body {
+        @Override public void moveUnmodded(float dx, float dy) { }
+    }
     public static final class InputVector {
         public float x, y;
     }
@@ -89,8 +93,45 @@ public final class OwnNpcBodyAdapterTest {
     public static class EngineMotionBody {
         protected boolean isPlayerMoving;
     }
+    /** JVM stand-ins for the B42 hostile-target/damage construction contract. */
+    public static final class DamageContractDesc {
+        Object instance;
+        public void setInstance(Object value) { instance = value; }
+    }
+    public static final class DamageContractBody {
+        boolean collidable, avoidDamage = true, noDamage = true, unlimitedEndurance = true;
+        public void setCollidable(boolean value) { collidable = value; }
+        public void setAvoidDamage(boolean value) { avoidDamage = value; }
+        public void setNoDamage(boolean value) { noDamage = value; }
+        public void setUnlimitedEndurance(boolean value) { unlimitedEndurance = value; }
+    }
+    /** Minimal public B42 BodyDamage stand-in for engine-to-model damage reconciliation. */
+    public static final class HealthDamage {
+        private final float health;
+        public HealthDamage(float health) { this.health = health; }
+        public float getHealth() { return health; }
+    }
+    public static final class HealthBody {
+        private final HealthDamage damage;
+        public HealthBody(float health) { damage = new HealthDamage(health); }
+        public HealthDamage getBodyDamage() { return damage; }
+    }
     public static void run() {
         try {
+        assert OwnNpcBodyAdapter.mayAdmitBody(1_000_000_000L, 0, 500, false)
+                && !OwnNpcBodyAdapter.mayAdmitBody(1_200_000_000L, 1_000_000_000L, 500, false)
+                && OwnNpcBodyAdapter.mayAdmitBody(1_500_000_000L, 1_000_000_000L, 500, false)
+                && OwnNpcBodyAdapter.mayAdmitBody(1_001_000_000L, 1_000_000_000L, 500, true)
+                : "Body admission spreads expensive creation but never delays an explicit pinned NPC";
+        assert !OwnNpcBodyAdapter.needsLocomotionPulse(10.5, 20.5, 0, 10.7, 20.7, 0)
+                && OwnNpcBodyAdapter.needsLocomotionPulse(10.5, 20.5, 0, 11.1, 20.5, 0)
+                && OwnNpcBodyAdapter.needsLocomotionPulse(10.5, 20.5, 0, 10.5, 20.5, 1)
+                : "Settled followers skip render-pulse movement while distant or cross-floor targets still run";
+        assert !OwnNpcBodyAdapter.needsIdleSettlement("idle", false, false)
+                && OwnNpcBodyAdapter.needsIdleSettlement("movement", false, false)
+                && OwnNpcBodyAdapter.needsIdleSettlement("idle", true, false)
+                && OwnNpcBodyAdapter.needsIdleSettlement("idle", false, true)
+                : "A skipped movement pulse clears a stale engine-moving flag exactly once";
         Class<?> type=OwnNpcBodyType.forBase(EnginePlayer.class);
         assert type!=EnginePlayer.class && type.getSuperclass()==EnginePlayer.class
                 : "B42 exact-player renderer filter must not discard the NPC";
@@ -100,6 +141,25 @@ public final class OwnNpcBodyAdapterTest {
                 .newInstance(cell,desc,10,20,2);
         assert npc.cell==cell && npc.desc==desc && npc.x==10 && npc.y==20 && npc.z==2
                 : "Delegate the engine constructor without replacing its behavior";
+        var damageContract = OwnNpcBodyAdapter.class.getDeclaredMethod(
+                "configureEngineDamageContract", Object.class, Object.class, Class.class);
+        damageContract.setAccessible(true);
+        var contractDesc = new DamageContractDesc();
+        var contractBody = new DamageContractBody();
+        damageContract.invoke(null, contractDesc, contractBody, Object.class);
+        assert contractDesc.instance == contractBody && contractBody.collidable
+                && !contractBody.avoidDamage && !contractBody.noDamage && !contractBody.unlimitedEndurance
+                : "Generated NPC remains a collidable, damageable engine target";
+        var healthLayer = new OwnNpcLayer();
+        String healthId = healthLayer.debugSpawn(0, 0, 0).agentId();
+        var syncHealth = OwnNpcBodyAdapter.class.getDeclaredMethod(
+                "syncHealth", OwnNpcLayer.class, String.class, Object.class);
+        syncHealth.setAccessible(true);
+        assert Boolean.TRUE.equals(syncHealth.invoke(null, healthLayer, healthId, new HealthBody(92)))
+                && Math.abs(healthLayer.agent(healthId).state().health() - 92) < 0.001
+                : "Engine damage must update the persistent NPC exactly once";
+        assert Boolean.FALSE.equals(syncHealth.invoke(null, healthLayer, healthId, new HealthBody(92)))
+                : "An unchanged health value must not create repeated combat alerts";
         Class<?> inputType=OwnNpcBodyType.forBase(InputEnginePlayer.class);
         var inputBody=(InputEnginePlayer) inputType.getConstructor(Object.class,Object.class,int.class,int.class,int.class)
                 .newInstance(cell,desc,10,20,2);
@@ -155,6 +215,26 @@ public final class OwnNpcBodyAdapterTest {
         assert !body.moving && Math.abs(Math.abs(body.angle)-180)<0.001 : "Idle preserves facing";
         assert "idle".equals(body.animator.state) && body.walkSpeed==0
                 : "Stopping returns the shared body to the stock idle graph";
+        var stuckBody = new StuckMotionBody();
+        method.invoke(adapter,"stuck#1",stuckBody,0d,0d,0d,0d,2d,0d);
+        assert !stuckBody.moving && "idle".equals(stuckBody.animator.state)
+                : "A collision-rejected step clears walking instead of leaving an idle body flagged moving";
+        assert OwnNpcBodyAdapter.windowAvoiding(10, 11)
+                && !OwnNpcBodyAdapter.windowAvoiding(11, 11)
+                && !OwnNpcBodyAdapter.windowAvoiding(12, 11)
+                : "A failed window suppresses alternate window edges only for its bounded avoidance interval";
+        var commandAdapter = new OwnNpcBodyAdapter();
+        var commandLayer = new OwnNpcLayer();
+        String commandId = commandLayer.debugSpawn(0, 0, 0).agentId();
+        commandLayer.order(commandId, OwnNpcOrder.HOLD, 0, 2);
+        var commandBodiesField = OwnNpcBodyAdapter.class.getDeclaredField("bodies");
+        commandBodiesField.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        var commandBodies = (java.util.Map<String,Object>)commandBodiesField.get(commandAdapter);
+        var commandBody = new Body();
+        commandBodies.put(commandId, commandBody);
+        assert commandAdapter.pulseLocomotion(commandLayer, 4) == 1 && commandBody.y > 0
+                : "Starting companions retain smooth engine movement for HOLD and other non-FOLLOW orders";
         // PK-LOCOMOTION-ANIM acceptance: the Java core owns the walk-clip
         // predicate used by the in-game scenario, so its contract is verified
         // here too (RED before movement, GREEN after a real move()).

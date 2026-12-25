@@ -21,7 +21,9 @@ INSERT OR IGNORE INTO settings(key,value) VALUES
 ('matchPlayerClothes','false'),
 ('inGameTests','false'),
 ('zombieAttackOwnNpc','true'),
-('activeBodyLimit','24'),
+-- Keep a new save within the UI's documented default.  Existing per-save
+-- settings are deliberately preserved by INSERT OR IGNORE.
+('activeBodyLimit','12'),
 ('bodyMoveBudget','8'),
 ('bodySyncBudgetMs','8'),
 ('worldgenBudget','32'),

@@ -2,8 +2,15 @@ local Settings = require "PersonalKnox/Settings"
 -- In-game obstacle course for the own-NPC layer. Run from Mod Options or F5.
 local Tests = {}
 local passed, failed = 0, 0
+-- WorldGen is intentionally paused while NPC/A-Life pathing and animation are
+-- being made reliable.  Do not let a smoke test enable writes as a side effect.
+local PAUSED_TESTS = { ["worldgen-write"] = true, ["worldgen-registry"] = true, ["worldgen-plan"] = true }
 
 local function check(name, fn)
+    if PAUSED_TESTS[name] then
+        print("[PersonalKnox][ingame-test] SKIP " .. name .. " (worldgen paused)")
+        return
+    end
     local ok, result = pcall(fn)
     if ok and result ~= false then
         passed = passed + 1
@@ -538,6 +545,18 @@ function Tests.run(player)
         print("[PersonalKnox][ingame-test][alife-bodies] materialized=" .. tostring(materialized)
             .. " retained=" .. tostring(retained) .. " " .. tostring(summary))
         return materialized == true and retained == true
+    end)
+    check("alife-member-follow", function()
+        local px, py, pz = player:getX(), player:getY(), player:getZ()
+        local squad = "ingame-follow"
+        api:alifeSquad(squad, "patrol", 3, 100, 4, "TRAVEL", px + 2, py + 1, pz, px + 9, py + 1)
+        if not api:ownAlifeMaterializeSquad(player, squad) then return false end
+        local leader = "alife-" .. squad
+        local follower = leader .. "#2"
+        local follows = api:ownFollowLeaderOf(follower)
+        print("[PersonalKnox][ingame-test][alife-member-follow] leader=" .. leader
+            .. " follower=" .. follower .. " follows=" .. tostring(follows))
+        return follows == leader
     end)
     check("alife-moves", function()
         local px, py, pz = player:getX(), player:getY(), player:getZ()

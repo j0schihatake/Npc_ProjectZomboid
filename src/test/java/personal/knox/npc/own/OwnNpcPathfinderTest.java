@@ -2,6 +2,14 @@ package personal.knox.npc.own;
 
 public final class OwnNpcPathfinderTest {
     public static void run() {
+        long packed = OwnNpcPathfinder.pack(-1_234_567, 987_654_321);
+        assert OwnNpcPathfinder.unpackX(packed) == -1_234_567
+                && OwnNpcPathfinder.unpackY(packed) == 987_654_321
+                : "Packed path coordinates retain signed world cells";
+        assert Math.abs(OwnNpcPathfinder.heuristic(0, 0, 3, 3) - 3 * 1.41421356237) < 0.000_001
+                : "Diagonal heuristic must be admissible";
+        assert Math.abs(OwnNpcPathfinder.heuristic(0, 0, 3, 1) - (2 + 1.41421356237)) < 0.000_001
+                : "Mixed route heuristic must use the octile metric";
         var open = new OwnNpcPathfinder.Grid() {
             public boolean passable(int x, int y) { return true; }
         };

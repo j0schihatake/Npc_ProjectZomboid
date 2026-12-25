@@ -105,6 +105,11 @@ public final class OwnNpcBodyAdapter {
     // Evidence for the migration away from coordinate-like fallback movement.
     // Kept per NPC (not per pulse) so diagnostics add no hot-loop log I/O.
     private final Map<String, String> locomotionDrives = new HashMap<>();
+    // A FOLLOW body temporarily retreats on an immediate melee threat, then
+    // asks the shared layer to pick a new nearby leader point once safe.
+    // This is intentionally a set rather than a new order: the player's
+    // FOLLOW command and A-Life leader relation remain authoritative.
+    private final java.util.Set<String> retreatingFollowers = new HashSet<>();
     // Fallback movement is expressed in tiles/second, not tiles/pulse.  This
     // lets the Java core receive a frame-rate visual pulse without making a
     // lower or higher frame rate change companion speed.
@@ -121,6 +126,33 @@ public final class OwnNpcBodyAdapter {
     // guard an NPC re-issued climbOverFence on every follow pulse while the
     // previous climb was still being processed.
     private final Map<String, Long> traversalRetryAt = new HashMap<>();
+    // Knox records tried entrances instead of hammering a window forever.
+    // Keep the same information per generated NPC/edge so a failed action
+    // causes a bounded replan around that edge rather than a teleport or a
+    // repeated OpenWindowState loop.
+    private record WindowAttempt(String edge, long startedNanos) { }
+    private final Map<String, WindowAttempt> windowAttempts = new HashMap<>();
+    // A failed OpenWindow state means the local entrance is unusable right
+    // now.  Excluding only its directed grid edge is insufficient: A* can
+    // immediately select the diagonal neighbour of the same window and make
+    // the NPC loop in front of it.  This short per-NPC avoidance window lets
+    // it seek a door/fence route without changing other companions' choices.
+    private static final long WINDOW_AVOID_NANOS = 30_000_000_000L;
+    private final Map<String, Long> windowAvoidUntil = new HashMap<>();
+    /** One physical door/window/fence edge may have only one active body action. */
+    private record TraversalReservation(String id, long untilNanos,
+                                        int fromX, int fromY, int z, int toX, int toY) { }
+    private final Map<String, TraversalReservation> traversalReservations = new HashMap<>();
+    // Fence climbing is asynchronous too. Treat an unfinished/failed fence
+    // exactly like a tried window edge; otherwise a follower can receive the
+    // same climb command forever and visibly run in place.
+    private record FenceAttempt(String edge, long startedNanos) { }
+    private final Map<String, FenceAttempt> fenceAttempts = new HashMap<>();
+    private final Map<String, Long> blockedTraversalEdges = new HashMap<>();
+    // A normal local route stays deliberately cheap.  After a real entrance
+    // failure, Knox searches for another entrance rather than giving up on
+    // the building boundary; grant that one replan a bounded wider search.
+    private final java.util.Set<String> entranceReplans = new HashSet<>();
     private final Map<String, Object> lootObjects = new HashMap<>();
     private final Map<String, double[]> lastAim = new HashMap<>();
     private final Map<String, String> holstered = new HashMap<>();
@@ -143,15 +175,47 @@ public final class OwnNpcBodyAdapter {
     private int activeBodyLimit = 12;
     private int moveSkip;
     private int syncBudgetMs = 8;
+    private int bodyAdmissionIntervalMs = 500;
+    // Frame-pulse work is deliberately measured separately from the slow
+    // scheduler.  Viewpoint's render cost can otherwise make a scheduler
+    // sample look like a pathfinding regression.
+    private long pulseLastLogMillis;
+    private long pulseCandidateCount;
+    private long pulseSettledCount;
+    private long pulseMoveCount;
+    private long pulseNanos;
+    private long lastBodyAdmissionNanos;
     private int syncCursor;
     private int locomotionCursor;
     private int startingLocomotionCursor;
     private long lastZombieAggro;
     private static final int ZOMBIE_TARGETER_CAP = 3;
+    private static final double ARRIVAL_RADIUS = 0.45;
+    // Retargeting is advisory to the B42 zombie brain.  A bounded fair slice
+    // keeps it from continuously replacing the engine's path request when a
+    // crowded scene contains many materialised NPCs.
+    private static final int ZOMBIE_AGGRO_BUDGET = 32;
+    private int zombieAggroCursor;
+    private record ZombieAssignment(Object target, long assignedNanos) { }
+    private final java.util.IdentityHashMap<Object, ZombieAssignment> zombieAssignments = new java.util.IdentityHashMap<>();
     private boolean preferRussianNames = false;
     private final Map<String, DismantleTask> dismantles = new HashMap<>();
     private record DismantleTask(OwnNpcDismantleJob job, Object object, double x, double y) { }
-    private record SetupTask(Object descriptor, String faction) { }
+    /**
+     * Main-thread engine work is deliberately staged: creating a rendered NPC
+     * must not also dress it, fill its inventory and apply saved equipment in
+     * a single frame.
+     */
+    private static final class SetupTask {
+        private final Object descriptor;
+        private final String faction;
+        private int phase;
+
+        private SetupTask(Object descriptor, String faction) {
+            this.descriptor = descriptor;
+            this.faction = faction;
+        }
+    }
 
     public int sync(OwnNpcLayer layer) { return syncInternal(layer, false); }
     public int syncBudgeted(OwnNpcLayer layer) { return syncInternal(layer, true); }
@@ -165,6 +229,7 @@ public final class OwnNpcBodyAdapter {
      */
     public int pulseLocomotion(OwnNpcLayer layer, int bodyBudget) {
         if (layer == null || unavailable) return 0;
+        long pulseStarted = System.nanoTime();
         int budget = Math.max(1, bodyBudget);
         var starting = new java.util.ArrayList<OwnNpcAgent>();
         var other = new java.util.ArrayList<OwnNpcAgent>();
@@ -181,6 +246,8 @@ public final class OwnNpcBodyAdapter {
         int effectiveBudget = Math.max(budget,
                 Math.min(4, starting.size()) + (other.isEmpty() ? 0 : 1));
         int moved = 0;
+        int candidates = 0;
+        int settled = 0;
         // A-Life and future factions must never starve behind a full starting
         // party. Reserve one of the bounded pulse slots for non-starting bodies
         // and round-robin both groups; direct companions still get the majority.
@@ -190,11 +257,16 @@ public final class OwnNpcBodyAdapter {
             int allowance = Math.min(startingAllowance, starting.size());
             for (int offset = 0; offset < allowance; offset++) {
                 var agent = starting.get((start + offset) % starting.size());
-                if (layer.orderOf(agent.id()) != OwnNpcOrder.FOLLOW) continue;
                 Object body = bodies.get(agent.id());
                 if (body == null) continue;
                 var live = layer.agent(agent.id());
                 if (live == null) continue;
+                candidates++;
+                if (!needsLocomotionPulse(body, live.targetX(), live.targetY(), layer.targetZ(live.id()))) {
+                    settled++;
+                    if (needsIdleSettlement(idleState(agent.id()), body)) settleLocomotion(layer, live.id(), body);
+                    continue;
+                }
                 move(layer, live.id(), body, live.x(), live.y(), live.z(),
                         live.targetX(), live.targetY(), layer.targetZ(live.id()));
                 moved++;
@@ -210,18 +282,174 @@ public final class OwnNpcBodyAdapter {
                 if (body == null) continue;
                 var live = layer.agent(agent.id());
                 if (live == null) continue;
+                candidates++;
+                if (!needsLocomotionPulse(body, live.targetX(), live.targetY(), layer.targetZ(live.id()))) {
+                    settled++;
+                    if (needsIdleSettlement(idleState(agent.id()), body)) settleLocomotion(layer, live.id(), body);
+                    continue;
+                }
                 move(layer, live.id(), body, live.x(), live.y(), live.z(),
                         live.targetX(), live.targetY(), layer.targetZ(live.id()));
                 moved++;
             }
             locomotionCursor = (start + allowance) % other.size();
         }
+        recordPulsePerf(candidates, settled, moved, System.nanoTime() - pulseStarted);
         return moved;
+    }
+
+    private void recordPulsePerf(int candidates, int settled, int moved, long elapsedNanos) {
+        pulseCandidateCount += Math.max(0, candidates);
+        pulseSettledCount += Math.max(0, settled);
+        pulseMoveCount += Math.max(0, moved);
+        pulseNanos += Math.max(0, elapsedNanos);
+        long now = System.currentTimeMillis();
+        if (now - pulseLastLogMillis < 10_000L) return;
+        if (pulseCandidateCount > 0) {
+            long averageMicros = pulseNanos / Math.max(1L, pulseCandidateCount) / 1_000L;
+            System.out.println("[PersonalKnox][perf-pulse] candidates=" + pulseCandidateCount
+                    + " settled=" + pulseSettledCount + " moved=" + pulseMoveCount
+                    + " avgUs=" + averageMicros + " bodies=" + bodies.size());
+        }
+        pulseLastLogMillis = now;
+        pulseCandidateCount = 0;
+        pulseSettledCount = 0;
+        pulseMoveCount = 0;
+        pulseNanos = 0;
+    }
+
+    /**
+     * A rendered follower at its chosen personal point has no path to advance.
+     * Calling the full B42 movement lifecycle for it on every render pulse is
+     * pure overhead and can repeatedly restart its idle blend.  If the body
+     * cannot be inspected, retain the conservative behaviour and let move()
+     * decide instead.
+     */
+    private static boolean needsLocomotionPulse(Object body, double targetX, double targetY, double targetZ) {
+        try {
+            MotionApi motion = MOTION_API.get(body.getClass());
+            double x = cachedCoordinate(motion.getX(), body);
+            double y = cachedCoordinate(motion.getY(), body);
+            double z = cachedCoordinate(motion.getZ(), body);
+            return needsLocomotionPulse(x, y, z, targetX, targetY, targetZ);
+        } catch (Throwable ignored) {
+            return true;
+        }
+    }
+
+    static boolean needsLocomotionPulse(double bodyX, double bodyY, double bodyZ,
+                                        double targetX, double targetY, double targetZ) {
+        if (!Double.isFinite(bodyX + bodyY + bodyZ + targetX + targetY + targetZ)) {
+            throw new IllegalArgumentException("Non-finite locomotion point");
+        }
+        return Math.hypot(targetX - bodyX, targetY - bodyY) > ARRIVAL_RADIUS
+                || Math.abs(targetZ - bodyZ) > 0.4;
+    }
+
+    private String idleState(String id) {
+        return locomotionStates.getOrDefault(id, "");
+    }
+
+    private static boolean needsIdleSettlement(String recordedState, Object body) {
+        if (!"idle".equals(recordedState)) return true;
+        try {
+            boolean moving = (boolean) body.getClass().getMethod("isMoving").invoke(body);
+            boolean playerMoving = (boolean) body.getClass().getMethod("isPlayerMoving").invoke(body);
+            return needsIdleSettlement(recordedState, moving, playerMoving);
+        } catch (Throwable ignored) {
+            // State was already settled; do not turn an unavailable optional
+            // diagnostic method into work on every visual pulse.
+            return false;
+        }
+    }
+
+    static boolean needsIdleSettlement(String recordedState, boolean moving, boolean playerMoving) {
+        return !"idle".equals(recordedState) || moving || playerMoving;
+    }
+
+    private void settleLocomotion(OwnNpcLayer layer, String id, Object body) {
+        locomotionDrives.put(id, "idle");
+        clearLocomotionInput(body);
+        animateLocomotion(id, body, false, false);
+        syncLiveBodyPosition(layer, id, body);
+    }
+
+    /** Releases our pending control without forcing an idle animator over a B42 traversal action. */
+    private static void clearLocomotionInput(Object body) {
+        OwnNpcAnimationIntent.setMotion(body, 0f, 0f, false);
+        invoke(body, "setVariable", new Class<?>[]{String.class, boolean.class}, "bMoving", false);
+        invoke(body, "setVariable", new Class<?>[]{String.class, boolean.class}, "bRunning", false);
+        invoke(body, "setMoving", new Class<?>[]{boolean.class}, false);
+        invoke(body, "setRunning", new Class<?>[]{boolean.class}, false);
     }
 
     /** Compatibility bridge for old callers; all materialised agents now share the controller. */
     public int pulseStartingFollowers(OwnNpcLayer layer) {
         return pulseLocomotion(layer, 4);
+    }
+
+    /**
+     * Knox-style materialised follow-point service.  A companion receives a
+     * real free square on the leader's side of a door/window, not a synthetic
+     * ring coordinate.  It is a reusable API: callers supply the layer and
+     * never need to know about reflection, squares or body reservations.
+     */
+    public int refreshLiveFollowPoints(OwnNpcLayer layer) {
+        if (layer == null || unavailable) return 0;
+        try {
+            Object cell = currentCell();
+            if (cell == null) return layer.refreshFollowTargets();
+            return layer.refreshFollowTargets((id, x, y, z, radius, agents) ->
+                    findFreeFollowSquare(cell, id, x, y, z, radius, agents));
+        } catch (Throwable ignored) {
+            return layer.refreshFollowTargets();
+        }
+    }
+
+    private double[] findFreeFollowSquare(Object cell, String id, double leaderX, double leaderY,
+            double leaderZ, double radius, java.util.List<OwnNpcAgent> agents) {
+        int centreX = (int) Math.floor(leaderX);
+        int centreY = (int) Math.floor(leaderY);
+        int limit = Math.max(1, (int) Math.ceil(radius));
+        // Knox seeks a nearby square in a deterministic search and reserves
+        // it.  Sort by distance then stable id rotation so four followers do
+        // not race toward the same window edge on each pulse.
+        var candidates = new java.util.ArrayList<int[]>();
+        for (int dy = -limit; dy <= limit; dy++) for (int dx = -limit; dx <= limit; dx++) {
+            if (dx == 0 && dy == 0) continue;
+            double distance = Math.hypot(dx, dy);
+            if (distance <= radius + 0.30) candidates.add(new int[]{centreX + dx, centreY + dy});
+        }
+        candidates.sort(java.util.Comparator.comparingDouble(p -> Math.hypot(p[0] - leaderX, p[1] - leaderY)));
+        int rotate = candidates.isEmpty() ? 0 : Math.floorMod(id.hashCode(), candidates.size());
+        for (int offset = 0; offset < candidates.size(); offset++) {
+            int[] point = candidates.get((offset + rotate) % candidates.size());
+            if (followSquareUsable(cell, point[0], point[1], (int) leaderZ, leaderX, leaderY, agents, id))
+                return new double[]{point[0] + 0.5, point[1] + 0.5};
+        }
+        return null;
+    }
+
+    private static boolean followSquareUsable(Object cell, int x, int y, int z, double leaderX,
+            double leaderY, java.util.List<OwnNpcAgent> agents, String id) {
+        try {
+            Object square = cell.getClass().getMethod("getGridSquare", int.class, int.class, int.class)
+                    .invoke(cell, x, y, z);
+            Object leaderSquare = cell.getClass().getMethod("getGridSquare", int.class, int.class, int.class)
+                    .invoke(cell, (int) leaderX, (int) leaderY, z);
+            if (square == null || leaderSquare == null
+                    || !(boolean) square.getClass().getMethod("isFree", boolean.class).invoke(square, true)
+                    || !((java.util.Collection<?>) square.getClass().getMethod("getMovingObjects").invoke(square)).isEmpty()) return false;
+            // Do not pick a target across a closed door/window.  The regular
+            // route can still cross it through the action state machine, but
+            // the personal target must remain on the leader's reachable side.
+            Class<?> squareClass = Class.forName("zombie.iso.IsoGridSquare");
+            if ((boolean) leaderSquare.getClass().getMethod("isBlockedTo", squareClass).invoke(leaderSquare, square)) return false;
+            for (var other : agents) {
+                if (!other.id().equals(id) && Math.hypot(other.targetX() - (x + .5), other.targetY() - (y + .5)) < .85) return false;
+            }
+            return true;
+        } catch (Throwable ignored) { return false; }
     }
 
     /** Threatened agents are processed before the round-robin budget can skip them. */
@@ -245,6 +473,7 @@ public final class OwnNpcBodyAdapter {
         if (pathCache.size() > 128) pathCache.clear();
         if (unavailable) return 0;
         long syncStarted = System.nanoTime();
+        pruneTraversalReservations(syncStarted);
         long moveNs = 0;
         try {
             Object cell = currentCell();
@@ -265,18 +494,31 @@ public final class OwnNpcBodyAdapter {
             }
             var activeAgents = new java.util.ArrayList<OwnNpcAgent>();
             int spawned = 0;
+            long admissionNow = System.nanoTime();
+            boolean admissionOpen = mayAdmitBody(admissionNow, lastBodyAdmissionNanos,
+                    bodyAdmissionIntervalMs, false);
             for (var agent : agents) {
                 seen.add(agent.id());
                 if (!activeIds.contains(agent.id())) continue;
                 activeAgents.add(agent);
                 if (bodies.get(agent.id()) == null) {
                     if (budgeted && spawned >= spawnBudget) continue;
+                    boolean pinned = pinnedBodies.contains(agent.id());
+                    if (budgeted && !pinned && !admissionOpen) continue;
                     try {
                         // Pass the exact fractional position: the (int) cast collapsed a
                         // 0.9-spaced formation into one shared square.
                         Object created = create(cell, agent.id(), agent.x(), agent.y(),
                                 agent.z(), agent.factionId());
-                        if (created != null) { bodies.put(agent.id(), created); spawned++; }
+                        if (created != null) {
+                            bodies.put(agent.id(), created);
+                            spawned++;
+                            if (!pinned) {
+                                lastBodyAdmissionNanos = admissionNow;
+                                // One expensive IsoPlayer constructor per admission slot.
+                                admissionOpen = false;
+                            }
+                        }
                     } catch (Throwable spawnError) {
                         System.out.println("[PersonalKnox] Own body spawn skipped " + agent.id()
                                 + ": " + spawnError.getMessage());
@@ -305,10 +547,28 @@ public final class OwnNpcBodyAdapter {
                 Object body = bodies.get(agent.id());
                 if (body != null) {
                     rememberWeapon(agent.id(), body);
-                    syncHealth(layer, agent.id(), body);
-                    boolean threatened = combatRelevant(layer, agent, body, zombies, playerPos,
+                    boolean harmed = syncHealth(layer, agent.id(), body);
+                    // A real B42 damage event is the strongest possible
+                    // threat signal.  It must not wait for the next zombie
+                    // target scan: the hurt NPC raises its own alert, enters
+                    // the normal combat/retreat path and can call for help.
+                    if (harmed) {
+                        raiseAlert(agent.id(), System.currentTimeMillis());
+                        System.out.println("[PersonalKnox][engine-damage] id=" + agent.id()
+                                + " health=" + String.format(java.util.Locale.ROOT, "%.1f", agent.state().health()));
+                    }
+                    var currentAgent = layer.agent(agent.id());
+                    if (currentAgent == null) {
+                        removeBody(agent.id());
+                        continue;
+                    }
+                    boolean threatened = combatRelevant(layer, currentAgent, body, zombies, playerPos,
                             System.currentTimeMillis()) || lastAim.containsKey(agent.id());
-                    if (agent.state().bleeding() || agent.state().health() < 99) {
+                    if (!threatened && retreatingFollowers.remove(currentAgent.id())) {
+                        layer.requestFollowRefresh(currentAgent.id());
+                        System.out.println("[PersonalKnox][own-combat] rejoin=" + currentAgent.id());
+                    }
+                    if (currentAgent.state().bleeding() || currentAgent.state().health() < 99) {
                         autoCare(agent.id(), body, layer);
                     }
                     if (threatened) {
@@ -323,10 +583,10 @@ public final class OwnNpcBodyAdapter {
                         } catch (Throwable ignored) { }
                         attack(agent.id(), body, nearby);
                         autoWeapon(agent.id(), true);
-                        retreat(layer, agent.id(), body, agent);
+                        retreat(layer, currentAgent.id(), body, currentAgent);
                     }
-                    if (agent.state().hunger() >= 0.6 || agent.state().thirst() >= 0.6) {
-                        autoConsume(layer, agent.id(), body, agent);
+                    if (currentAgent.state().hunger() >= 0.6 || currentAgent.state().thirst() >= 0.6) {
+                        autoConsume(layer, currentAgent.id(), body, currentAgent);
                     }
                 }
                 if (dismantles.containsKey(agent.id())) {
@@ -357,8 +617,8 @@ public final class OwnNpcBodyAdapter {
                 // The layer already owns formation targets. Offsetting again makes
                 // the body miss that target indefinitely and repeats a group scan.
                 double targetZ = layer.targetZ(agent.id());
-                if ((Math.hypot(tx - agent.x(), ty - agent.y()) > 0.05
-                        || Math.abs(targetZ - agent.z()) > 0.4 || bodyDistance(body, agent.x(), agent.y()) > 0.05)
+                if ((Math.hypot(tx - agent.x(), ty - agent.y()) > ARRIVAL_RADIUS
+                        || Math.abs(targetZ - agent.z()) > 0.4)
                         && agentIndex >= moveSkip && agentIndex < moveSkip + moveBudget) {
                     long moveStarted = System.nanoTime();
                     move(layer, agent.id(), body, agent.x(), agent.y(), agent.z(), tx, ty, targetZ);
@@ -413,18 +673,30 @@ public final class OwnNpcBodyAdapter {
     public void setAlertChatterFrequency(int value) { alertChatterFrequency = Math.max(0, Math.min(3, value)); }
     public void setActiveBodyLimit(int value) { activeBodyLimit = Math.max(4, Math.min(64, value)); }
     public void setSyncBudgetMs(int value) { syncBudgetMs = Math.max(2, Math.min(50, value)); }
+    public void setBodyAdmissionIntervalMs(int value) { bodyAdmissionIntervalMs = Math.max(0, Math.min(2_000, value)); }
+
+    static boolean mayAdmitBody(long nowNanos, long previousNanos, int intervalMs, boolean pinned) {
+        if (nowNanos < 0 || previousNanos < 0 || intervalMs < 0) throw new IllegalArgumentException("Invalid admission time");
+        if (pinned || intervalMs == 0 || previousNanos == 0) return true;
+        return nowNanos - previousNanos >= intervalMs * 1_000_000L;
+    }
 
     private void removeBody(String id) {
         Object body = bodies.remove(id);
         locomotionStates.remove(id);
         locomotionDiagnostics.remove(id);
         locomotionDrives.remove(id);
+        retreatingFollowers.remove(id);
         locomotionPulseNanos.remove(id);
         pathRequests.remove(id);
         pathRequests.removeWaypoint(id);
         pinnedBodies.remove(id);
         pathCache.remove(id);
         traversalRetryAt.remove(id);
+        windowAttempts.remove(id);
+        windowAvoidUntil.remove(id);
+        traversalReservations.entrySet().removeIf(entry -> entry.getValue().id().equals(id));
+        blockedTraversalEdges.keySet().removeIf(key -> key.startsWith(id + "|"));
         pendingSetups.remove(id);
         dismantles.remove(id);
         if (body == null) return;
@@ -806,6 +1078,56 @@ public final class OwnNpcBodyAdapter {
             result.append(locomotionSummary(id));
         }
         return result.toString();
+    }
+
+    /**
+     * Read-only compact snapshot for the disposable dev scenario.  This is
+     * intentionally outside every update loop and only reads existing maps;
+     * diagnostics must never trigger a cell/zombie scan just to explain a
+     * blocked window or an old path target.
+     */
+    public String navigationSummary(OwnNpcLayer layer) {
+        if (layer == null) return "dev-navigation=missing-layer";
+        var ids = new java.util.ArrayList<>(bodies.keySet());
+        java.util.Collections.sort(ids);
+        var out = new StringBuilder("dev-navigation bodies=").append(ids.size());
+        for (String id : ids) {
+            var agent = layer.agent(id);
+            if (agent == null) continue;
+            var path = pathCache.get(id);
+            Object body = bodies.get(id);
+            out.append(" | ").append(id)
+                    .append(" order=").append(layer.orderOf(id))
+                    .append(" body=").append(positionSummary(body))
+                    .append(" target=").append(format(agent.targetX())).append(',')
+                    .append(format(agent.targetY())).append(',').append(format(layer.targetZ(id)))
+                    .append(" path=").append(path == null ? "none" : (path.index() + "/" + path.points().size()))
+                    .append(" window=").append(windowAttempts.containsKey(id))
+                    .append(" fence=").append(fenceAttempts.containsKey(id))
+                    .append(" retry=").append(traversalRetryAt.containsKey(id))
+                    .append(" blocked=").append(blockedEdgeCount(id))
+                    .append(" drive=").append(locomotionDrives.getOrDefault(id, "not-pulsed"));
+        }
+        return out.toString();
+    }
+
+    private static String positionSummary(Object body) {
+        if (body == null) return "missing";
+        try {
+            return format(((Number) body.getClass().getMethod("getX").invoke(body)).doubleValue()) + ","
+                    + format(((Number) body.getClass().getMethod("getY").invoke(body)).doubleValue()) + ","
+                    + format(((Number) body.getClass().getMethod("getZ").invoke(body)).doubleValue());
+        } catch (Throwable ignored) { return "unavailable"; }
+    }
+
+    private int blockedEdgeCount(String id) {
+        int count = 0;
+        for (String edge : blockedTraversalEdges.keySet()) if (edge.startsWith(id + "|")) count++;
+        return count;
+    }
+
+    private static String format(double value) {
+        return String.format(java.util.Locale.ROOT, "%.2f", value);
     }
 
     /**
@@ -1568,7 +1890,11 @@ public final class OwnNpcBodyAdapter {
                 Object existing = entry[0].getClass().getMethod("getTarget").invoke(entry[0]);
                 if (existing != null) targeterCounts.merge(existing, 1, Integer::sum);
             }
-            for (var entry : nearbyZombies) {
+            int total = nearbyZombies.size();
+            int process = Math.min(total, ZOMBIE_AGGRO_BUDGET);
+            int start = total == 0 ? 0 : Math.floorMod(zombieAggroCursor, total);
+            for (int offset = 0; offset < process; offset++) {
+                var entry = nearbyZombies.get((start + offset) % total);
                 Object zombie = entry[0];
                 double zx = (double) entry[1], zy = (double) entry[2];
                 double zz = ((Number) zombie.getClass().getMethod("getZ").invoke(zombie)).doubleValue();
@@ -1579,27 +1905,40 @@ public final class OwnNpcBodyAdapter {
                         ((Number) candidate.getClass().getMethod("getY").invoke(candidate)).doubleValue() - zy);
                 double playerDistance = Math.hypot(player[0] - zx, player[1] - zy);
                 boolean currentOwn = !bodyId(target).isEmpty();
+                boolean currentPlayer = target == playerBody;
                 boolean currentOther = target != null && target != playerBody && !currentOwn;
                 int playerTargeters = targeterCounts.getOrDefault(playerBody, 0);
                 int ownTargeters = candidate == null ? ZOMBIE_TARGETER_CAP : targeterCounts.getOrDefault(candidate, 0);
-                var choice = ZombieTargetPolicy.choose(currentOwn, currentOther, playerDistance, ownDistance,
+                var choice = ZombieTargetPolicy.choose(currentOwn, currentPlayer, currentOther, playerDistance, ownDistance,
                         playerTargeters, ownTargeters, 12, 16, ZOMBIE_TARGETER_CAP);
                 if (currentOwn && choice == ZombieTargetPolicy.Choice.KEEP) alertedIds.add(bodyId(target));
                 Object next = choice == ZombieTargetPolicy.Choice.OWN_NPC ? candidate
                         : choice == ZombieTargetPolicy.Choice.PLAYER ? playerBody : null;
                 if (next == null || next == target || choice == ZombieTargetPolicy.Choice.KEEP) continue;
+                ZombieAssignment recent = zombieAssignments.get(zombie);
+                // Do not reset the engine path every 500 ms if a transient
+                // state has briefly replaced getTarget(). The enemy keeps its
+                // B42 route for two seconds, then can be reconsidered.
+                if (recent != null && recent.target() == next && now - recent.assignedNanos() < 2_000L) {
+                    if (choice == ZombieTargetPolicy.Choice.OWN_NPC) alertedIds.add(bodyId(candidate));
+                    continue;
+                }
                 zombie.getClass().getMethod("setTarget", Class.forName("zombie.iso.IsoMovingObject")).invoke(zombie, next);
                 zombie.getClass().getMethod("pathToCharacter", Class.forName("zombie.characters.IsoGameCharacter")).invoke(zombie, next);
+                zombieAssignments.put(zombie, new ZombieAssignment(next, now));
                 if (target != null) targeterCounts.merge(target, -1, Integer::sum);
                 targeterCounts.merge(next, 1, Integer::sum);
                 changed++;
                 if (choice == ZombieTargetPolicy.Choice.OWN_NPC) alertedIds.add(bodyId(candidate));
             }
+            if (total > 0) zombieAggroCursor = (start + process) % total;
+            zombieAssignments.entrySet().removeIf(entry -> now - entry.getValue().assignedNanos() > 10_000L);
         } catch (Throwable error) {
             System.out.println("[PersonalKnox][zombie-aggro] error=" + error.getClass().getSimpleName());
         }
         for (var id : alertedIds) raiseAlert(id, now);
-        if (changed > 0) System.out.println("[PersonalKnox][zombie-aggro] retargeted=" + changed);
+        if (changed > 0) System.out.println("[PersonalKnox][zombie-aggro] retargeted=" + changed
+                + " budget=" + ZOMBIE_AGGRO_BUDGET);
         return changed;
     }
 
@@ -1804,6 +2143,14 @@ public final class OwnNpcBodyAdapter {
         if (ctor == null) throw new IllegalStateException("No IsoPlayer constructor");
         Object body = ctor.newInstance(cell, desc, sx, sy, sz);
         OwnNpcAnimationIntent.register(body);
+        // Keep the engine's target/damage contract identical to Knox's
+        // IsoNpcPlayer construction.  Merely assigning IsoZombie.target is
+        // insufficient when a generated IsoPlayer is non-collidable or has
+        // inherited a protected/debug damage flag.  These are optional calls
+        // only for B42 compatibility, but are deliberately made before the
+        // body joins the cell so no hostile update can observe a half-ready
+        // target.
+        configureEngineDamageContract(desc, body, Class.forName("zombie.characters.IsoGameCharacter"));
         // The IsoPlayer constructor takes integer square coordinates (B42);
         // place the body at the exact fractional spot so a 0.9-spaced
         // formation does not collapse into one shared square.
@@ -1812,6 +2159,7 @@ public final class OwnNpcBodyAdapter {
         body.getClass().getMethod("setZ", float.class).invoke(body, (float) z);
         invoke(body, "setNpc", new Class<?>[]{boolean.class}, true);
         invoke(body, "setZombiesDontAttack", new Class<?>[]{boolean.class}, false);
+        invoke(body, "resetDisplayName", new Class<?>[]{}, new Object[]{});
         try {
             body.getClass().getField("playerIndex").setInt(body, 1);
             body.getClass().getField("serverPlayerIndex").setInt(body, 1);
@@ -1837,10 +2185,23 @@ public final class OwnNpcBodyAdapter {
             throw failure;
         }
         pendingSetups.put(id, new SetupTask(desc, faction));
-        if (pinnedBodies.contains(id)) finishSetup(id, body, pendingSetups.remove(id));
+        if (pinnedBodies.contains(id)) finishSetupImmediately(id, body, pendingSetups.remove(id));
         System.out.println("[PersonalKnox] Own body " + id + " at "
                 + String.format(java.util.Locale.ROOT, "%.1f,%.1f,%.1f", (double) x, (double) y, (double) z));
         return body;
+    }
+
+    /**
+     * Minimal B42 contract for a generated survivor to behave as a normal,
+     * damageable moving character. Kept separate from construction so the
+     * reflection contract is regression-tested without loading game classes.
+     */
+    private static void configureEngineDamageContract(Object desc, Object body, Class<?> gameCharacterClass) {
+        invoke(desc, "setInstance", new Class<?>[]{gameCharacterClass}, body);
+        invoke(body, "setCollidable", new Class<?>[]{boolean.class}, true);
+        invoke(body, "setAvoidDamage", new Class<?>[]{boolean.class}, false);
+        invoke(body, "setNoDamage", new Class<?>[]{boolean.class}, false);
+        invoke(body, "setUnlimitedEndurance", new Class<?>[]{boolean.class}, false);
     }
 
     private void finishPendingSetups(int limit) {
@@ -1848,13 +2209,43 @@ public final class OwnNpcBodyAdapter {
         for (var id : new java.util.ArrayList<>(pendingSetups.keySet())) {
             if (done >= limit) break;
             Object body = bodies.get(id);
-            SetupTask task = pendingSetups.remove(id);
-            if (body != null && task != null) finishSetup(id, body, task);
+            SetupTask task = pendingSetups.get(id);
+            if (body == null || task == null) {
+                pendingSetups.remove(id);
+            } else if (finishSetupPhase(id, body, task)) {
+                pendingSetups.remove(id);
+            }
             done++;
         }
     }
 
-    private void finishSetup(String id, Object body, SetupTask task) {
+    private void finishSetupImmediately(String id, Object body, SetupTask task) {
+        if (task == null) return;
+        while (!finishSetupPhase(id, body, task)) { }
+    }
+
+    /** @return true only after the final lightweight saved-equipment phase. */
+    private boolean finishSetupPhase(String id, Object body, SetupTask task) {
+        if (task.phase == 0) {
+            applyInitialLoadout(id, body, task);
+            task.phase++;
+            return false;
+        }
+        if (task.phase == 1) {
+            if (!matchPlayerClothes || !dressLikePlayer(body)) {
+                dress(body, task.descriptor, id);
+                wear(body);
+            }
+            task.phase++;
+            return false;
+        }
+        String pending = pendingEquipment.remove(id);
+        if (pending != null) applyEquipment(body, pending);
+        System.out.println("[PersonalKnox][body-setup] id=" + id);
+        return true;
+    }
+
+    private void applyInitialLoadout(String id, Object body, SetupTask task) {
         var identity = identities.get(id);
         if (identity != null) applySkills(body, identity);
         try {
@@ -1862,9 +2253,9 @@ public final class OwnNpcBodyAdapter {
             inventory.getClass().getMethod("AddItem", String.class).invoke(inventory, "Base.Hammer");
             inventory.getClass().getMethod("AddItem", String.class).invoke(inventory, "Base.Screwdriver");
             inventory.getClass().getMethod("AddItem", String.class).invoke(inventory, "Base.Saw");
-            boolean factionUnit = task.faction() != null && !task.faction().isBlank()
-                    && !"own".equalsIgnoreCase(task.faction());
-            var kit = OwnNpcFactionKit.kit(task.faction(), factionRangedChance, factionMeleeChance,
+            boolean factionUnit = task.faction != null && !task.faction.isBlank()
+                    && !"own".equalsIgnoreCase(task.faction);
+            var kit = OwnNpcFactionKit.kit(task.faction, factionRangedChance, factionMeleeChance,
                     java.util.concurrent.ThreadLocalRandom.current().nextInt(100));
             String remembered = lastWeapon.get(id);
             String weapon = remembered != null ? remembered : factionUnit ? kit.weapon() : switch (startingWeapon) {
@@ -1887,13 +2278,6 @@ public final class OwnNpcBodyAdapter {
             }
             attachWeaponSlots(body, inventory);
         } catch (Throwable ignored) { }
-        if (!matchPlayerClothes || !dressLikePlayer(body)) {
-            dress(body, task.descriptor(), id);
-            wear(body);
-        }
-        String pending = pendingEquipment.remove(id);
-        if (pending != null) applyEquipment(body, pending);
-        System.out.println("[PersonalKnox][body-setup] id=" + id);
     }
 
     private static void wear(Object body) {
@@ -2304,6 +2688,7 @@ public final class OwnNpcBodyAdapter {
         try {
             var point = OwnNpcCombat.retreatPoint(agent.x(), agent.y(), aim[0], aim[1], 6, 2);
             if (point.x() != agent.x() || point.y() != agent.y()) {
+                if (order == OwnNpcOrder.FOLLOW) retreatingFollowers.add(id);
                 layer.order(id, point.x(), point.y());
                 System.out.println("[PersonalKnox][own-combat] retreat=" + id
                         + " to=" + String.format(java.util.Locale.ROOT, "%.1f,%.1f", point.x(), point.y()));
@@ -2316,15 +2701,18 @@ public final class OwnNpcBodyAdapter {
         } catch (Throwable ignored) { }
     }
 
-    private static void syncHealth(OwnNpcLayer layer, String id, Object body) {
+    /** Reconciles engine health and reports whether B42 actually damaged this NPC. */
+    private static boolean syncHealth(OwnNpcLayer layer, String id, Object body) {
         try {
             Object damage = body.getClass().getMethod("getBodyDamage").invoke(body);
             double health = ((Number) damage.getClass().getMethod("getHealth").invoke(damage)).doubleValue();
             var agent = layer.agent(id);
-            if (agent == null) return;
+            if (agent == null || !Double.isFinite(health)) return false;
             double delta = agent.state().health() - health;
-            if (delta > 0.5) layer.damage(id, delta);
-        } catch (Throwable ignored) { }
+            if (delta <= 0.5) return false;
+            layer.damage(id, delta);
+            return true;
+        } catch (Throwable ignored) { return false; }
     }
 
     private float fps() {
@@ -2354,8 +2742,12 @@ public final class OwnNpcBodyAdapter {
             Object cell = currentCell();
             bx = cachedCoordinate(motion.getX(), body);
             by = cachedCoordinate(motion.getY(), body);
+            releaseCompletedTraversalReservation(id, body, bx, by, z);
             if (Math.abs(targetZ - z) > 0.4) {
-                if (tryVerticalTraversal(id, body, cell, bx, by, z, targetZ)) return;
+                if (tryVerticalTraversal(id, body, cell, bx, by, z, targetZ)) {
+                    clearLocomotionInput(body);
+                    return;
+                }
                 double[] stair = findStairs(cell, bx, by, z);
                 if (stair != null) {
                     if (Math.hypot(stair[0] - bx, stair[1] - by) < 0.9) {
@@ -2378,9 +2770,19 @@ public final class OwnNpcBodyAdapter {
                 if (step != null) {
                     sx = step[0];
                     sy = step[1];
-                } else if (isAdjacentEdge(bx, by, tx, ty)
-                        && tryEdgeTraversal(id, body, cell, bx, by, z, tx, ty)) {
-                    return;
+                } else if (isAdjacentEdge(bx, by, tx, ty)) {
+                    // Do not pack every follower against an occupied window
+                    // or fence.  The owner performs the B42 timed action;
+                    // each waiter takes a deterministic nearby point on its
+                    // current side of the edge until that reservation ends.
+                    double[] staging = traversalQueuePoint(id, cell, bx, by, z, tx, ty, System.nanoTime());
+                    if (staging != null) {
+                        sx = staging[0];
+                        sy = staging[1];
+                    } else if (tryEdgeTraversal(id, body, cell, bx, by, z, tx, ty)) {
+                        clearLocomotionInput(body);
+                        return;
+                    }
                 } else if (passable(cell, bx, by, z, x, by)) {
                     sy = by;
                 } else if (passable(cell, bx, by, z, bx, y)) {
@@ -2402,8 +2804,16 @@ public final class OwnNpcBodyAdapter {
         // physical step so a route cannot clip through its first obstacle.
         try {
             Object waypointCell = currentCell();
-            if (!passable(waypointCell, bx, by, z, sx, sy)
-                    && tryEdgeTraversal(id, body, waypointCell, bx, by, z, sx, sy)) return;
+            if (!passable(waypointCell, bx, by, z, sx, sy)) {
+                double[] staging = traversalQueuePoint(id, waypointCell, bx, by, z, sx, sy, System.nanoTime());
+                if (staging != null) {
+                    sx = staging[0];
+                    sy = staging[1];
+                } else if (tryEdgeTraversal(id, body, waypointCell, bx, by, z, sx, sy)) {
+                    clearLocomotionInput(body);
+                    return;
+                }
+            }
         } catch (Throwable ignored) { }
         if (Math.hypot(tx - sx, ty - sy) < 1.5 && Math.abs(targetZ - z) > 0.4) {
             z = targetZ;
@@ -2473,6 +2883,12 @@ public final class OwnNpcBodyAdapter {
                 }
                 try { invokeCached(motion.postupdate(), body); } catch (Throwable ignored) { }
             }
+            boolean moved = movedByInput;
+            try {
+                double afterX = cachedCoordinate(motion.getX(), body);
+                double afterY = cachedCoordinate(motion.getY(), body);
+                moved = Math.hypot(afterX - bx, afterY - by) > 1e-4;
+            } catch (Throwable ignored) { }
             // This bounded diagnostic lets the game scenario prove which
             // movement route was actually used.  A successful input route is
             // the Java port of Knox's pending-controls model; the fallback is
@@ -2481,17 +2897,18 @@ public final class OwnNpcBodyAdapter {
             // postupdate can restore the default idle graph for a non-local
             // IsoPlayer.  Select the stock locomotion node afterwards so it
             // remains active until the next movement pulse.
-            animateLocomotion(id, body, true, running);
-            syncLiveBodyPosition(layer, id, body);
+            if (moved) {
+                animateLocomotion(id, body, true, running);
+                syncLiveBodyPosition(layer, id, body);
+            } else {
+                // A closed collision edge may reject both the normal input
+                // and compatibility step.  Do not leave a non-local player
+                // visually walking on the spot; the next bounded navigation
+                // pass can still find/open/traverse the obstacle.
+                settleLocomotion(layer, id, body);
+            }
         } else {
-            locomotionDrives.put(id, "idle");
-            OwnNpcAnimationIntent.setMotion(body, 0f, 0f, false);
-            invoke(body, "setVariable", new Class<?>[]{String.class, boolean.class}, "bMoving", false);
-            invoke(body, "setVariable", new Class<?>[]{String.class, boolean.class}, "bRunning", false);
-            invoke(body, "setMoving", new Class<?>[]{boolean.class}, false);
-            invoke(body, "setRunning", new Class<?>[]{boolean.class}, false);
-            animateLocomotion(id, body, false, false);
-            syncLiveBodyPosition(layer, id, body);
+            settleLocomotion(layer, id, body);
         }
     }
 
@@ -2607,6 +3024,14 @@ public final class OwnNpcBodyAdapter {
         }
         if (cached == null || cached.index() >= cached.points().size()) {
             try {
+                final long pathNow = System.nanoTime();
+                // A missing route used to restart bounded A* from every
+                // render pulse.  The request gate is the Java equivalent of
+                // the queued PathClient contract: first request and material
+                // leader movement are immediate, while an unchanged failed
+                // request waits briefly instead of burning frame time and
+                // jittering against the same obstacle.
+                if (!pathRequests.request(id, tx, ty, z, pathNow)) return null;
                 var world = new OwnNpcTraversalGrid.World() {
                     public boolean passable(int x, int y) {
                         try {
@@ -2617,15 +3042,19 @@ public final class OwnNpcBodyAdapter {
                         }
                     }
                     public boolean canStep(int fx, int fy, int tx2, int ty2) {
-                        return passable2(cell, fx, fy, (int) z, tx2, ty2)
-                                || edgeTraversalKind(cell, fx, fy, (int) z, tx2, ty2) != null;
+                        if (traversalBlocked(id, fx, fy, tx2, ty2, pathNow)) return false;
+                        if (passable2(cell, fx, fy, (int) z, tx2, ty2)) return true;
+                        var traversal = edgeTraversalKind(cell, fx, fy, (int) z, tx2, ty2);
+                        return traversal != null && (traversal != OwnNpcTraversal.Kind.WINDOW
+                                || !windowAvoiding(pathNow, windowAvoidUntil.getOrDefault(id, 0L)));
                     }
                     public OwnNpcTraversal.Kind traversalAt(int x, int y) {
                         return edgeTraversalKind(cell, x - 1, y, (int) z, x, y);
                     }
                 };
+                int nodeBudget = entranceReplans.remove(id) ? 512 : 128;
                 var points = OwnNpcPathfinder.find((int) bx, (int) by, (int) tx, (int) ty,
-                        new OwnNpcTraversalGrid(world), 128);
+                        new OwnNpcTraversalGrid(world), nodeBudget);
                 if (points.size() > 1) {
                     pathCache.put(id, new PathState(tx, ty, points, 1));
                     cached = pathCache.get(id);
@@ -2710,6 +3139,8 @@ public final class OwnNpcBodyAdapter {
         try {
             if (!isAdjacentEdge(x, y, tx, ty)) return false;
             long now = System.nanoTime();
+            String edge = traversalEdge(id, x, y, tx, ty);
+            String physicalEdge = physicalTraversalEdge(x, y, z, tx, ty);
             // Knox does not toggle a window every behaviour-tree tick.  It
             // enters B42 OpenWindowState once and keeps returning RUNNING
             // until the engine finishes that state; only then may it inspect
@@ -2721,40 +3152,256 @@ public final class OwnNpcBodyAdapter {
                     .invoke(cell, (int) tx, (int) ty, (int) z);
             if (a == null || b == null) return false;
             Object window = a.getClass().getMethod("getWindowTo", b.getClass()).invoke(a, b);
+            if (window != null && windowAvoiding(now, windowAvoidUntil.getOrDefault(id, 0L))) {
+                // This is a running navigation result, not a failed movement:
+                // the next path pulse may already have found the door route.
+                return true;
+            }
+            if (traversalBlocked(id, x, y, tx, ty, now)) {
+                // Knox keeps a failed entrance in its tried set until the
+                // world itself changes.  A clock-only retry recreates the
+                // same window loop every 30 seconds.  Permit this edge again
+                // only if the player/another NPC has actually opened it.
+                if (window == null || !(boolean) window.getClass().getMethod("isOpen").invoke(window)) return true;
+                unblockTraversalEdge(edge);
+            }
             if (window != null) {
                 boolean open = (boolean) window.getClass().getMethod("isOpen").invoke(window);
                 boolean locked = (boolean) window.getClass().getMethod("isLocked").invoke(window);
+                boolean permanentlyLocked = booleanMethod(window, "isPermaLocked");
+                boolean smashed = booleanMethod(window, "isSmashed");
+                if (open) windowAttempts.remove(id);
+                if (!open && (locked || permanentlyLocked || smashed)) {
+                    rejectWindow(id, edge, now, locked ? "locked" : permanentlyLocked ? "permalocked" : "smashed");
+                    return false;
+                }
+                WindowAttempt previous = windowAttempts.get(id);
+                if (!open && previous != null && previous.edge().equals(edge)) {
+                    // The engine action finished without opening the window.
+                    // Knox moves this entrance to its tried set and reconsiders
+                    // the route; use a timed local equivalent so a later
+                    // player action can make the edge available again.
+                    if (now - previous.startedNanos() >= 7_000_000_000L) {
+                        rejectWindow(id, edge, now, "action-failed");
+                        return false;
+                    }
+                    return true;
+                }
                 if (!open && !locked) {
+                    if (!reserveTraversalEdge(physicalEdge, id, now, 4_000_000_000L, x, y, z, tx, ty)) return true;
                     // Match Knox OpenWindowAction: this starts the character
                     // action/state instead of directly toggling the object.
                     // ToggleWindow could be reissued while an NPC was still
                     // approaching, leaving it stuck at the same window.
                     body.getClass().getMethod("openWindow", Class.forName("zombie.iso.objects.IsoWindow"))
                             .invoke(body, window);
+                    windowAttempts.put(id, new WindowAttempt(edge, now));
                     traversalRetryAt.put(id, now + 4_000_000_000L);
-                    System.out.println("[PersonalKnox][own-traversal] " + id + " open-window-action");
+                    System.out.println("[PersonalKnox][own-traversal] " + id + " open-window-action edge=" + edge);
                     return true;
                 }
                 if (open) {
+                    if (!reserveTraversalEdge(physicalEdge, id, now, 2_500_000_000L, x, y, z, tx, ty)) return true;
                     body.getClass().getMethod("climbThroughWindow", Class.forName("zombie.iso.objects.IsoWindow"))
                             .invoke(body, window);
                     traversalRetryAt.put(id, now + 2_500_000_000L);
-                    System.out.println("[PersonalKnox][own-traversal] " + id + " climb-window");
+                System.out.println("[PersonalKnox][own-traversal] " + id + " climb-window edge=" + edge);
                     return true;
                 }
             }
             Object hoppable = a.getClass().getMethod("getHoppableTo", b.getClass()).invoke(a, b);
             if (hoppable != null) {
+                FenceAttempt previous = fenceAttempts.get(id);
+                if (previous != null && previous.edge().equals(edge)) {
+                    // B42 did not enter/complete the climb state.  Retrying
+                    // this command on every path pulse produces a stationary
+                    // running animation, while Knox treats a tried entrance
+                    // as a route-planning concern.
+                    if (fenceAttemptExpired(previous.startedNanos(), now)) {
+                        rejectFence(id, edge, now, "action-failed");
+                        return false;
+                    }
+                    return true;
+                }
+                fenceAttempts.remove(id);
+                if (!reserveTraversalEdge(physicalEdge, id, now, 2_500_000_000L, x, y, z, tx, ty)) return true;
                 Class<?> directions = Class.forName("zombie.iso.IsoDirections");
                 Object direction = directions.getMethod("cardinalFromAngle", float.class, float.class)
                         .invoke(null, (float) (tx - x), (float) (ty - y));
                 body.getClass().getMethod("climbOverFence", directions).invoke(body, direction);
+                fenceAttempts.put(id, new FenceAttempt(edge, now));
                 traversalRetryAt.put(id, now + 2_500_000_000L);
-                System.out.println("[PersonalKnox][own-traversal] " + id + " climb-fence");
+                System.out.println("[PersonalKnox][own-traversal] " + id + " climb-fence edge=" + edge);
                 return true;
             }
         } catch (Throwable ignored) { }
         return false;
+    }
+
+    private void rejectWindow(String id, String edge, long now, String reason) {
+        windowAttempts.remove(id);
+        windowAvoidUntil.put(id, now + WINDOW_AVOID_NANOS);
+        blockTraversalEdge(edge, now);
+        entranceReplans.add(id);
+        traversalRetryAt.remove(id);
+        pathCache.remove(id);
+        System.out.println("[PersonalKnox][own-traversal] " + id + " window-replan=" + reason + " edge=" + edge);
+    }
+
+    static boolean fenceAttemptExpired(long startedNanos, long nowNanos) {
+        return nowNanos >= startedNanos && nowNanos - startedNanos >= 5_000_000_000L;
+    }
+
+    /** Package-visible pure predicate for the failed-window routing regression. */
+    static boolean windowAvoiding(long nowNanos, long untilNanos) {
+        return untilNanos > nowNanos;
+    }
+
+    private void rejectFence(String id, String edge, long now, String reason) {
+        fenceAttempts.remove(id);
+        blockTraversalEdge(edge, now);
+        entranceReplans.add(id);
+        traversalRetryAt.remove(id);
+        pathCache.remove(id);
+        System.out.println("[PersonalKnox][own-traversal] " + id + " fence-replan=" + reason + " edge=" + edge);
+    }
+
+    /** A window or fence is one physical edge, regardless of travel direction. */
+    private void blockTraversalEdge(String edge, long now) {
+        // A failed entrance is an explicit Knox-style "tried" result, not a
+        // cooldown.  It remains excluded until the physical object changes
+        // (see tryEdgeTraversal), preventing periodic run-in-place loops.
+        long until = Long.MAX_VALUE;
+        blockedTraversalEdges.put(edge, until);
+        int separator = edge.indexOf('|');
+        int arrow = edge.indexOf('>', separator + 1);
+        if (separator < 0 || arrow < 0) return;
+        String id = edge.substring(0, separator + 1);
+        String from = edge.substring(separator + 1, arrow);
+        String to = edge.substring(arrow + 1);
+        blockedTraversalEdges.put(id + to + ">" + from, until);
+    }
+
+    private void unblockTraversalEdge(String edge) {
+        blockedTraversalEdges.remove(edge);
+        int separator = edge.indexOf('|');
+        int arrow = edge.indexOf('>', separator + 1);
+        if (separator < 0 || arrow < 0) return;
+        String id = edge.substring(0, separator + 1);
+        String from = edge.substring(separator + 1, arrow);
+        String to = edge.substring(arrow + 1);
+        blockedTraversalEdges.remove(id + to + ">" + from);
+    }
+
+    private static boolean booleanMethod(Object target, String name) {
+        try { return (boolean) target.getClass().getMethod(name).invoke(target); }
+        catch (Throwable ignored) { return false; }
+    }
+
+    private static String traversalEdge(String id, double x, double y, double tx, double ty) {
+        return id + "|" + (int) Math.floor(x) + "," + (int) Math.floor(y)
+                + ">" + (int) Math.floor(tx) + "," + (int) Math.floor(ty);
+    }
+
+    /** Direction-independent key for one shared physical traversal edge. */
+    static String physicalTraversalEdge(double x, double y, double z, double tx, double ty) {
+        String a = (int) Math.floor(x) + "," + (int) Math.floor(y) + "," + (int) Math.floor(z);
+        String b = (int) Math.floor(tx) + "," + (int) Math.floor(ty) + "," + (int) Math.floor(z);
+        return a.compareTo(b) <= 0 ? a + ">" + b : b + ">" + a;
+    }
+
+    private boolean reserveTraversalEdge(String physicalEdge, String id, long now, long duration,
+            double fromX, double fromY, double z, double toX, double toY) {
+        var current = traversalReservations.get(physicalEdge);
+        if (current != null && current.untilNanos() > now && !current.id().equals(id)) return false;
+        // Keep the directed action too: after B42 completes a climb we can
+        // release immediately upon arrival on its destination side instead of
+        // making every waiter sleep until an arbitrary cooldown ends.
+        traversalReservations.put(physicalEdge, new TraversalReservation(id, now + duration,
+                (int) Math.floor(fromX), (int) Math.floor(fromY), (int) Math.floor(z),
+                (int) Math.floor(toX), (int) Math.floor(toY)));
+        return true;
+    }
+
+    private void releaseCompletedTraversalReservation(String id, Object body, double x, double y, double z) {
+        if (isTraversalAction(body)) return;
+        int squareX = (int) Math.floor(x);
+        int squareY = (int) Math.floor(y);
+        int squareZ = (int) Math.floor(z);
+        traversalReservations.entrySet().removeIf(entry -> {
+            TraversalReservation reservation = entry.getValue();
+            return reservationCompletedBy(id, false, squareX, squareY, squareZ,
+                    reservation.id(), reservation.toX(), reservation.toY(), reservation.z());
+        });
+    }
+
+    /** Pure release rule: only the reservation owner, after its action ends, unlocks the target side. */
+    static boolean reservationCompletedBy(String actorId, boolean actionActive, int squareX, int squareY, int squareZ,
+            String ownerId, int targetX, int targetY, int targetZ) {
+        return !actionActive && actorId != null && actorId.equals(ownerId)
+                && squareX == targetX && squareY == targetY && squareZ == targetZ;
+    }
+
+    private void pruneTraversalReservations(long now) {
+        if (traversalReservations.isEmpty()) return;
+        traversalReservations.entrySet().removeIf(entry -> entry.getValue().untilNanos() <= now);
+    }
+
+    /**
+     * A reservation is deliberately attached to a physical edge rather than
+     * an NPC's route.  Waiting companions keep the doorway clear and choose
+     * opposite, stable side points from their id; changing it each pulse would
+     * recreate the visible jitter that this queue is meant to prevent.
+     */
+    private double[] traversalQueuePoint(String id, Object cell, double x, double y, double z,
+            double tx, double ty, long now) {
+        if (!isAdjacentEdge(x, y, tx, ty)) return null;
+        String edge = physicalTraversalEdge(x, y, z, tx, ty);
+        TraversalReservation reservation = traversalReservations.get(edge);
+        if (reservation == null) return null;
+        if (reservation.untilNanos() <= now) {
+            traversalReservations.remove(edge, reservation);
+            return null;
+        }
+        if (reservation.id().equals(id)) return null;
+        double[] candidate = traversalQueueOffset(id, x, y, tx, ty);
+        return passable(cell, x, y, z, candidate[0], candidate[1]) ? candidate : null;
+    }
+
+    /** Package-visible pure policy for regression tests. */
+    static double[] traversalQueueOffset(String id, double x, double y, double tx, double ty) {
+        double dx = Math.signum(tx - x);
+        double dy = Math.signum(ty - y);
+        // Cardinal edges have one perpendicular; for a diagonal edge retain
+        // an axis-aligned offset, which avoids cutting through the obstacle.
+        double px = dy == 0 ? 0 : -dy;
+        double py = dx == 0 ? 0 : dx;
+        int slot = Math.floorMod(id.hashCode(), 4);
+        if ((slot & 1) != 0) {
+            px = -px;
+            py = -py;
+        }
+        double distance = 0.82 + (slot >>> 1) * 0.52;
+        // Anchor to the current grid square, never to a body's sub-cell
+        // coordinate.  Otherwise a walking waiter would chase a staging
+        // target that moved with it on every sync pulse.
+        double centerX = Math.floor(x) + 0.5;
+        double centerY = Math.floor(y) + 0.5;
+        return new double[]{centerX + px * distance, centerY + py * distance};
+    }
+
+    private boolean traversalBlocked(String id, int fx, int fy, int tx, int ty, long now) {
+        String edge = id + "|" + fx + "," + fy + ">" + tx + "," + ty;
+        Long until = blockedTraversalEdges.get(edge);
+        if (until == null) return false;
+        if (until > now) return true;
+        blockedTraversalEdges.remove(edge);
+        return false;
+    }
+
+    private boolean traversalBlocked(String id, double x, double y, double tx, double ty, long now) {
+        return traversalBlocked(id, (int) Math.floor(x), (int) Math.floor(y),
+                (int) Math.floor(tx), (int) Math.floor(ty), now);
     }
 
     /** Traversal actions are valid only across one physical grid edge. */

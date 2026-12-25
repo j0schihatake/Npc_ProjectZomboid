@@ -22,11 +22,31 @@ public final class OwnNpcLayer {
     private final Map<String, Double> lastNeedClock = new LinkedHashMap<>();
     private final ArrayDeque<OwnNpcEvent> pendingEvents = new ArrayDeque<>();
     private final java.util.Set<String> followRetargetPending = new java.util.LinkedHashSet<>();
+    /** Last leader point consumed by each materialised FOLLOW agent. */
+    private final Map<String, FollowAnchor> followAnchors = new LinkedHashMap<>();
     private int cursor;
     private double needClock;
     private double followX, followY;
+    // A personal follow point is a short-lived destination, not a new path
+    // every render pulse.  Knox chooses a free local point and lets the NPC
+    // reach it before replacing it; retain that stability in Java.
+    private double lastStartingFollowX = Double.NaN, lastStartingFollowY = Double.NaN;
+    private static final double FOLLOW_RETARGET_DISTANCE = 0.75;
     private double followSpacing = 2.8;
     private double needRate = 1;
+
+    /**
+     * Shared boundary between persistent NPC decisions and a materialised game
+     * world.  Squad, A-Life and future jobs ask the same Java resolver for a
+     * usable nearby destination; the layer itself stays free of game classes.
+     */
+    @FunctionalInterface
+    public interface FollowPointResolver {
+        double[] resolve(String id, double leaderX, double leaderY, double leaderZ,
+                         double radius, List<OwnNpcAgent> agents);
+    }
+
+    private record FollowAnchor(double x, double y, double z) { }
 
     public void setNeedRate(double rate) {
         if (!Double.isFinite(rate) || rate < 0) throw new IllegalArgumentException("Invalid need rate");
@@ -101,8 +121,10 @@ public final class OwnNpcLayer {
         }
         agents.clear();agents.putAll(validated);
         schedule.clear();schedule.addAll(validated.keySet());
-        orders.clear();targetZ.clear();followLeaders.clear();lastNeedClock.clear();pendingEvents.clear();engineDriven.clear();
+        orders.clear();targetZ.clear();followLeaders.clear();followAnchors.clear();lastNeedClock.clear();pendingEvents.clear();engineDriven.clear();
         cursor=0;needClock=0;followX=0;followY=0;
+        lastStartingFollowX = Double.NaN;
+        lastStartingFollowY = Double.NaN;
         for(var agent : restored) {
             lastNeedClock.put(agent.id(),0.0);
             targetZ.put(agent.id(),agent.z());
@@ -112,6 +134,7 @@ public final class OwnNpcLayer {
     public OwnNpcEvent order(String id, OwnNpcOrder order, double tx, double ty) {
         if (order == null) throw new IllegalArgumentException("Missing order");
         followLeaders.remove(id);
+        followAnchors.remove(id);
         var event = order(id, tx, ty);
         orders.put(id, order);
         var agent = agents.get(id);
@@ -162,11 +185,21 @@ public final class OwnNpcLayer {
      * back out to an artificial ring around the leader.
      */
     private OwnNpcAgent refreshLeaderFollowTarget(OwnNpcAgent agent) {
+        return refreshLeaderFollowTarget(agent, null);
+    }
+
+    private OwnNpcAgent refreshLeaderFollowTarget(OwnNpcAgent agent, FollowPointResolver resolver) {
         followRetargetPending.remove(agent.id());
         var leader = agents.get(followLeaders.get(agent.id()));
         double leaderX = leader == null ? followX : leader.x();
         double leaderY = leader == null ? followY : leader.y();
-        double[] destination = individualFollowDestination(agent.id(), leaderX, leaderY);
+        double radius = Math.min(3.0, Math.max(0.9, followSpacing * 0.72));
+        double[] destination = resolver == null ? null
+                : resolver.resolve(agent.id(), leaderX, leaderY, targetZ(agent.id()), radius, agents());
+        if (destination == null || destination.length < 2
+                || !Double.isFinite(destination[0] + destination[1])) {
+            destination = individualFollowDestination(agent.id(), leaderX, leaderY);
+        }
         // Do not treat the outer comfort radius as an arrival condition.
         // That made every companion halt on the same invisible circle and
         // overlap at doors.  Arrival belongs to each individual's selected
@@ -217,12 +250,40 @@ public final class OwnNpcLayer {
      * needs/A-Life runtime tick before reacting to player movement.
      */
     public int refreshFollowTargets() {
+        return refreshFollowTargets(null);
+    }
+
+    /** Rejoin after a temporary combat retreat without replacing the player's FOLLOW order. */
+    public boolean requestFollowRefresh(String id) {
+        if (id == null || orderOf(id) != OwnNpcOrder.FOLLOW || !agents.containsKey(id)) return false;
+        followRetargetPending.add(id);
+        return true;
+    }
+
+    /**
+     * Updates every FOLLOW relationship through one stable Java contract.
+     * Direct player companions use {@link #followTarget}; an A-Life member
+     * uses its registered materialised leader.  In both cases a sub-cell
+     * leader movement preserves the current path and prevents animation/path
+     * restarts every client pulse.
+     */
+    public int refreshFollowTargets(FollowPointResolver resolver) {
         int refreshed = 0;
         for (String id : schedule) {
             if (orderOf(id) != OwnNpcOrder.FOLLOW) continue;
             var agent = agents.get(id);
             if (agent == null) continue;
-            agents.put(id, refreshLeaderFollowTarget(agent));
+            var leader = agents.get(followLeaders.get(id));
+            double leaderX = leader == null ? followX : leader.x();
+            double leaderY = leader == null ? followY : leader.y();
+            double leaderZ = leader == null ? targetZ("__follow__") : leader.z();
+            var previous = followAnchors.get(id);
+            boolean moved = previous == null
+                    || Math.hypot(leaderX - previous.x(), leaderY - previous.y()) >= FOLLOW_RETARGET_DISTANCE
+                    || Math.abs(leaderZ - previous.z()) > 0.4;
+            if (!moved && !followRetargetPending.contains(id)) continue;
+            agents.put(id, refreshLeaderFollowTarget(agent, resolver));
+            followAnchors.put(id, new FollowAnchor(leaderX, leaderY, leaderZ));
             refreshed++;
         }
         return refreshed;
@@ -236,6 +297,11 @@ public final class OwnNpcLayer {
      * from keeping its old spawn target forever.
      */
     public int refreshStartingCompanionTargets() {
+        return refreshStartingCompanionTargets(null);
+    }
+
+    /** Applies a live-world free-square resolver without coupling the layer to B42 classes. */
+    public int refreshStartingCompanionTargets(FollowPointResolver resolver) {
         var followers = new ArrayList<String>();
         for (var agent : agents.values()) {
             if (!agent.id().startsWith("debug#")) continue;
@@ -245,10 +311,16 @@ public final class OwnNpcLayer {
                 orders.put(agent.id(), OwnNpcOrder.FOLLOW);
             }
         }
+        boolean preferenceChanged = followers.stream().anyMatch(followRetargetPending::contains);
+        boolean leaderMoved = !Double.isFinite(lastStartingFollowX)
+                || Math.hypot(followX - lastStartingFollowX, followY - lastStartingFollowY) >= FOLLOW_RETARGET_DISTANCE;
+        if (!preferenceChanged && !leaderMoved) return 0;
         for (String id : followers) {
             var agent = agents.get(id);
-            agents.put(id, refreshLeaderFollowTarget(agent));
+            agents.put(id, refreshLeaderFollowTarget(agent, resolver));
         }
+        lastStartingFollowX = followX;
+        lastStartingFollowY = followY;
         return followers.size();
     }
 

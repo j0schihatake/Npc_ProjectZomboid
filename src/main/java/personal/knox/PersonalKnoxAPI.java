@@ -246,6 +246,10 @@ public final class PersonalKnoxAPI {
         var value = personal.knox.npc.own.OwnNpcOrder.valueOf(order);
         int count = 0;
         for (var agent : ownLayer.agents()) {
+            // The player-facing "all" action is for the configured starting
+            // party.  Issuing it to every materialised A-Life actor silently
+            // turned an entire local population into one crowded formation.
+            if (!personal.knox.npc.own.OwnNpcRuntimePolicy.isStartingCompanion(agent)) continue;
             ownLayer.order(agent.id(), value, x, y);
             count++;
         }
@@ -273,6 +277,9 @@ public final class PersonalKnoxAPI {
         return ownLayer.order(id, personal.knox.npc.own.OwnNpcOrder.valueOf(order.toUpperCase(java.util.Locale.ROOT)), x, y).agentId();
     }
 
+    /** Leader identity is intentionally exposed for the isolated dev scenario only. */
+    public String ownFollowLeaderOf(String id) { return ownLayer.followLeaderOf(id); }
+
     public void ownFollowTarget(double x, double y) { ownLayer.followTarget(x, y); }
 
     public void ownFollowTarget3(double x, double y, double z) { ownLayer.followTarget(x, y, z); }
@@ -291,8 +298,17 @@ public final class PersonalKnoxAPI {
             double z = ((Number) player.getClass().getMethod("getZ").invoke(player)).doubleValue();
             if (personal.knox.npc.own.OwnNpcRuntimePolicy.hasStartingCompanions(ownLayer.agents())) {
                 ownLayer.followTarget(x, y, z);
+                // Freshly restored/created companions persist task FOLLOW,
+                // while commands are deliberately transient. Restore that
+                // task to a live order before the generic resolver checks
+                // orderOf(id); without this bridge the NPC is skipped as HOLD.
                 ownLayer.refreshStartingCompanionTargets();
             }
+            // The resolver serves both the player party and materialised
+            // A-Life leader/follower relations.  Do not gate it on a player
+            // party: an A-Life member must refresh when its squad leader
+            // moves even in a world configured with zero start companions.
+            ownBodies.refreshLiveFollowPoints(ownLayer);
             int moved = ownBodies.pulseLocomotion(ownLayer, 4);
             if (!Double.isFinite(lastFollowPulseX) || Math.hypot(x - lastFollowPulseX, y - lastFollowPulseY) >= 1.0) {
                 lastFollowPulseX = x;
@@ -703,6 +719,7 @@ public final class PersonalKnoxAPI {
     public void ownSetMoveBudget(int value) { ownBodies.setMoveBudget(value); }
     public void ownSetSpawnBudget(int value) { ownBodies.setSpawnBudget(value); }
     public void ownSetSyncBudget(int value) { ownBodies.setSyncBudgetMs(value); }
+    public void ownSetBodyAdmissionInterval(int value) { ownBodies.setBodyAdmissionIntervalMs(value); }
     public void ownSetAlertChatterFrequency(int value) { ownBodies.setAlertChatterFrequency(value); }
     public int ownRetargetZombies(boolean enabled) { return ownBodies.retargetZombies(enabled); }
     public void ownSetIdentityRussianFirst(boolean value) { ownBodies.setPreferRussianNames(value); }
@@ -777,38 +794,21 @@ public final class PersonalKnoxAPI {
         Object body = ownBodies.body(id);
         if (body == null) return "no-body";
         try {
+            // A dev probe must never repurpose (and later delete) a zombie that
+            // belongs to the loaded save.  Always create an explicitly-owned
+            // actor and register it through the same cell/square path as a
+            // materialised NPC so the normal B42 update loop can see it.
+            ownDebugZombieClear();
             Object world = Class.forName("zombie.iso.IsoWorld").getField("instance").get(null);
             Object cell = world.getClass().getMethod("getCell").invoke(world);
             Object square = body.getClass().getMethod("getCurrentSquare").invoke(body);
-            Object zombieList = cell.getClass().getMethod("getZombieList").invoke(cell);
-            int size = (int) zombieList.getClass().getMethod("size").invoke(zombieList);
-            Object zombie = null;
-            for (int i = 0; i < size; i++) {
-                Object candidate = zombieList.getClass().getMethod("get", int.class).invoke(zombieList, i);
-                if (candidate != null && candidate.getClass().getName().equals("zombie.characters.IsoZombie")) {
-                    zombie = candidate;
-                    break;
-                }
-            }
-            Class<?> zombieClass = Class.forName("zombie.characters.IsoZombie");
-            if (zombie == null) {
-                try {
-                    zombie = zombieClass.getConstructor(Class.forName("zombie.iso.IsoCell")).newInstance(cell);
-                    zombieList.getClass().getMethod("add", Object.class).invoke(zombieList, zombie);
-                } catch (Throwable createError) {
-                    return "no-exact-zombie=" + createError.getClass().getSimpleName();
-                }
-            }
             float x = ((Number) body.getClass().getMethod("getX").invoke(body)).floatValue() + 0.6f;
             float y = ((Number) body.getClass().getMethod("getY").invoke(body)).floatValue();
             float z = ((Number) body.getClass().getMethod("getZ").invoke(body)).floatValue();
-            zombieClass.getMethod("setX", float.class).invoke(zombie, x);
-            zombieClass.getMethod("setY", float.class).invoke(zombie, y);
-            zombieClass.getMethod("setZ", float.class).invoke(zombie, z);
-            zombieClass.getMethod("setCurrentSquare", Class.forName("zombie.iso.IsoGridSquare")).invoke(zombie, square);
+            Object zombie = createRegisteredDebugZombie(cell, square, x, y, z);
             debugZombie = zombie;
-            zombieClass.getMethod("setHealth", float.class).invoke(zombie, 100f);
-            return "zombie=reused health=" + zombieHealth();
+            debugZombies.add(zombie);
+            return "zombie=created registered=true health=" + zombieHealth();
         } catch (Throwable error) {
             System.out.println("[PersonalKnox][own-combat] spawn failed: " + error);
             return "zombie-failed=" + error.getClass().getSimpleName();
@@ -822,31 +822,19 @@ public final class PersonalKnoxAPI {
         Object body = ownBodies.body(id);
         if (body == null) return "no-body";
         if (count < 1 || count > 8) return "count-invalid=" + count;
-        debugZombies.clear();
+        ownDebugZombieClear();
         try {
             Object world = Class.forName("zombie.iso.IsoWorld").getField("instance").get(null);
             Object cell = world.getClass().getMethod("getCell").invoke(world);
-            Object zombieList = cell.getClass().getMethod("getZombieList").invoke(cell);
-            Class<?> zombieClass = Class.forName("zombie.characters.IsoZombie");
             float bx = ((Number) body.getClass().getMethod("getX").invoke(body)).floatValue();
             float by = ((Number) body.getClass().getMethod("getY").invoke(body)).floatValue();
             float bz = ((Number) body.getClass().getMethod("getZ").invoke(body)).floatValue();
             Object square = body.getClass().getMethod("getCurrentSquare").invoke(body);
             for (int i = 0; i < count; i++) {
-                Object zombie;
-                try {
-                    zombie = zombieClass.getConstructor(Class.forName("zombie.iso.IsoCell")).newInstance(cell);
-                    zombieList.getClass().getMethod("add", Object.class).invoke(zombieList, zombie);
-                } catch (Throwable createError) {
-                    return "no-exact-zombie=" + createError.getClass().getSimpleName();
-                }
                 double angle = Math.PI * 2 * i / count;
-                zombieClass.getMethod("setX", float.class).invoke(zombie, (float) (bx + 0.7 * Math.cos(angle)));
-                zombieClass.getMethod("setY", float.class).invoke(zombie, (float) (by + 0.7 * Math.sin(angle)));
-                zombieClass.getMethod("setZ", float.class).invoke(zombie, bz);
-                zombieClass.getMethod("setCurrentSquare", Class.forName("zombie.iso.IsoGridSquare"))
-                        .invoke(zombie, square);
-                zombieClass.getMethod("setHealth", float.class).invoke(zombie, 100f);
+                Object zombie = createRegisteredDebugZombie(cell, square,
+                        (float) (bx + 0.7 * Math.cos(angle)),
+                        (float) (by + 0.7 * Math.sin(angle)), bz);
                 debugZombies.add(zombie);
             }
             debugZombie = debugZombies.get(0);
@@ -932,29 +920,61 @@ public final class PersonalKnoxAPI {
 
     public int ownDebugZombieClear() {
         int removed = 0;
-        for (Object zombie : debugZombies) {
-            try {
-                zombie.getClass().getMethod("setTarget", Class.forName("zombie.iso.IsoMovingObject"))
-                        .invoke(zombie, new Object[]{null});
-                zombie.getClass().getMethod("setHealth", float.class).invoke(zombie, 0f);
-                zombie.getClass().getMethod("removeFromWorld").invoke(zombie);
-                zombie.getClass().getMethod("removeFromSquare").invoke(zombie);
-            } catch (Throwable ignored) { }
-            removed++;
-        }
+        var owned = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<Object, Boolean>());
+        owned.addAll(debugZombies);
+        if (debugZombie != null) owned.add(debugZombie);
+        for (Object zombie : owned) if (removeDebugZombie(zombie)) removed++;
         debugZombies.clear();
-        if (debugZombie != null) {
-            try {
-                debugZombie.getClass().getMethod("setTarget", Class.forName("zombie.iso.IsoMovingObject"))
-                        .invoke(debugZombie, new Object[]{null});
-                debugZombie.getClass().getMethod("setHealth", float.class).invoke(debugZombie, 0f);
-                debugZombie.getClass().getMethod("removeFromWorld").invoke(debugZombie);
-                debugZombie.getClass().getMethod("removeFromSquare").invoke(debugZombie);
-            } catch (Throwable ignored) { }
-            debugZombie = null;
-            removed++;
-        }
+        debugZombie = null;
         return removed;
+    }
+
+    /**
+     * Creates a zombie which is visible to both B42's zombie list and its
+     * moving-object update pass.  A bare entry in getZombieList() is not a
+     * valid simulation actor: it can be retargeted by our code yet never run
+     * the engine attack state machine.
+     */
+    private static Object createRegisteredDebugZombie(Object cell, Object square, float x, float y, float z)
+            throws ReflectiveOperationException {
+        Class<?> zombieClass = Class.forName("zombie.characters.IsoZombie");
+        Object zombie = zombieClass.getConstructor(Class.forName("zombie.iso.IsoCell")).newInstance(cell);
+        zombieClass.getMethod("setX", float.class).invoke(zombie, x);
+        zombieClass.getMethod("setY", float.class).invoke(zombie, y);
+        zombieClass.getMethod("setZ", float.class).invoke(zombie, z);
+        zombieClass.getMethod("setCurrentSquare", Class.forName("zombie.iso.IsoGridSquare")).invoke(zombie, square);
+        zombieClass.getMethod("setHealth", float.class).invoke(zombie, 100f);
+        Object zombieList = cell.getClass().getMethod("getZombieList").invoke(cell);
+        zombieList.getClass().getMethod("add", Object.class).invoke(zombieList, zombie);
+        cell.getClass().getMethod("addMovingObject", Class.forName("zombie.iso.IsoMovingObject")).invoke(cell, zombie);
+        @SuppressWarnings("unchecked")
+        var moving = (java.util.Collection<Object>) square.getClass().getMethod("getMovingObjects").invoke(square);
+        if (!moving.contains(zombie)) moving.add(zombie);
+        try { zombieClass.getMethod("setSceneCulled", boolean.class).invoke(zombie, false); }
+        catch (Throwable ignored) { }
+        try {
+            Class<?> models = Class.forName("zombie.core.skinnedmodel.ModelManager");
+            models.getMethod("Add", Class.forName("zombie.characters.IsoGameCharacter"))
+                    .invoke(models.getField("instance").get(null), zombie);
+        } catch (Throwable ignored) { }
+        return zombie;
+    }
+
+    private static boolean removeDebugZombie(Object zombie) {
+        if (zombie == null) return false;
+        try {
+            zombie.getClass().getMethod("setTarget", Class.forName("zombie.iso.IsoMovingObject"))
+                    .invoke(zombie, new Object[]{null});
+            zombie.getClass().getMethod("setHealth", float.class).invoke(zombie, 0f);
+            Object cell = zombie.getClass().getMethod("getCell").invoke(zombie);
+            if (cell != null) {
+                Object list = cell.getClass().getMethod("getZombieList").invoke(cell);
+                list.getClass().getMethod("remove", Object.class).invoke(list, zombie);
+            }
+            zombie.getClass().getMethod("removeFromWorld").invoke(zombie);
+            zombie.getClass().getMethod("removeFromSquare").invoke(zombie);
+            return true;
+        } catch (Throwable ignored) { return false; }
     }
 
     public String ownDebugAttack(String id) {
@@ -1045,6 +1065,15 @@ public final class PersonalKnoxAPI {
     }
     public boolean ownBodyReady(String id) { return ownBodies.ready(id); }
     public String ownBodyInspect(String id) { return ownBodies.inspect(id); }
+    /**
+     * Launcher-scenario-only read-only navigation snapshot.  It deliberately
+     * does not enumerate squares, zombies, or paths: it reports only state
+     * already cached by the NPC controller for diagnosing a stalled body.
+     */
+    public String ownDevNavigationInspectAll() {
+        if (!DevScenarioGate.enabled()) return "dev-navigation=disabled";
+        return ownBodies.navigationSummary(ownLayer);
+    }
     /** Live walk/run evidence (animator state, intent, active clip) for in-game tests. */
     public String ownBodyLocomotion(String id) { return ownBodies.locomotionSummary(id); }
     /** Per-companion locomotion evidence, sorted by id for reproducible dev logs. */
@@ -1199,20 +1228,26 @@ public final class PersonalKnoxAPI {
             double pz = ((Number) player.getClass().getMethod("getZ").invoke(player)).doubleValue();
             var near = new java.util.HashSet<String>();
             int count = 0;
+            int limit = Math.max(0, Math.min(8, max));
             for (var squad : alife.squads()) {
-                if (count >= Math.max(0, Math.min(8, max))) break;
+                if (count >= limit) break;
                 if (squad.distanceTo(px, py) > 80) continue;
-                String id = "alife-" + squad.id();
-                near.add(id);
-                if (materializeAlifeSquad(squad, pz)) count++;
+                for (var member : personal.knox.alife.AlifeMaterializationPlan.members(squad, limit - count)) {
+                    near.add(member.id());
+                    if (materializeAlifeMember(squad, member, pz)) count++;
+                }
             }
             for (var agent : ownLayer.agents())
-                if (agent.id().startsWith("alife-") && !near.contains(agent.id())) ownLayer.remove(agent.id());
+                if (agent.id().startsWith("alife-") && !near.contains(agent.id())) {
+                    ownLayer.remove(agent.id());
+                    String strategicId = agent.id().substring("alife-".length()).split("#", 2)[0];
+                    alife.dormant(strategicId);
+                }
             return count;
         } catch (Throwable error) { return 0; }
     }
 
-    /** Materializes one named strategic squad without evicting other nearby A-Life bodies. */
+    /** Materializes visible members of one named squad without evicting other nearby A-Life bodies. */
     public boolean ownAlifeMaterializeSquad(Object player, String squadId) {
         if (player == null || squadId == null || squadId.isBlank()) {
             System.out.println("[PersonalKnox][alife] materialize skipped player=" + (player != null) + " id=" + squadId);
@@ -1224,10 +1259,16 @@ public final class PersonalKnoxAPI {
             for (var squad : alife.squads()) {
                 seen++;
                 if (squad.id().equals(squadId)) {
-                    boolean ok = materializeAlifeSquad(squad, pz);
+                    int materialized = 0;
+                    boolean leaderReady = false;
+                    for (var member : personal.knox.alife.AlifeMaterializationPlan.members(squad, 64)) {
+                        boolean ready = materializeAlifeMember(squad, member, pz);
+                        if (ready) materialized++;
+                        if (member.leader() && ready) leaderReady = true;
+                    }
                     System.out.println("[PersonalKnox][alife] materialize id=" + squadId
-                            + " ok=" + ok + " target=" + squad.targetX() + "," + squad.targetY());
-                    return ok;
+                            + " members=" + materialized + " target=" + squad.targetX() + "," + squad.targetY());
+                    return leaderReady;
                 }
             }
             System.out.println("[PersonalKnox][alife] squad not found id=" + squadId + " squads=" + seen);
@@ -1237,19 +1278,35 @@ public final class PersonalKnoxAPI {
         return false;
     }
 
-    private boolean materializeAlifeSquad(personal.knox.alife.Squad squad, double pz) {
-        String id = "alife-" + squad.id();
+    private boolean materializeAlifeMember(personal.knox.alife.Squad squad,
+                                           personal.knox.alife.AlifeMaterializationPlan.Member member, double pz) {
+        String id = member.id();
         var plan = personal.knox.alife.AlifeMaterializationPlan.forSquad(squad);
-        if (ownLayer.agent(id) == null) {
-            var state = new personal.knox.npc.NpcState(100, 0.3, 0.3, 0.3, 0.7, false, false,
-                    personal.knox.npc.NpcState.Role.GUARD, personal.knox.npc.NpcState.Task.GUARD);
-            ownLayer.spawn(new personal.knox.npc.own.OwnNpcAgent(id, squad.factionId(),
-                    squad.x(), squad.y(), pz, plan.targetX(), plan.targetY(), squad.supplies(), state));
+        if (!alife.materializing(squad.id())) return false;
+        try {
+            if (ownLayer.agent(id) == null) {
+                var state = new personal.knox.npc.NpcState(100, 0.3, 0.3, 0.3, 0.7, false, false,
+                        personal.knox.npc.NpcState.Role.GUARD, personal.knox.npc.NpcState.Task.GUARD);
+                ownLayer.spawn(new personal.knox.npc.own.OwnNpcAgent(id, squad.factionId(),
+                        member.x(), member.y(), pz, plan.targetX(), plan.targetY(), squad.supplies(), state));
+            }
+            // One materialised body carries the strategic route.  The other
+            // members are independent nearby people, but follow that leader
+            // through the shared Java follow-point service instead of each
+            // receiving a competing GUARD path to the same distant square.
+            // This keeps pathfinding bounded and avoids a synthetic formation.
+            var directive = personal.knox.alife.AlifeMaterializationPlan.directive(squad, member, plan);
+            if (directive.order() != personal.knox.npc.own.OwnNpcOrder.FOLLOW) {
+                ownLayer.order(id, plan.order(), plan.targetX(), plan.targetY());
+            } else {
+                if (ownLayer.agent(directive.leaderId()) != null) ownLayer.followLeader(id, directive.leaderId());
+                else ownLayer.order(id, plan.order(), plan.targetX(), plan.targetY());
+            }
+            return alife.active(squad.id());
+        } catch (RuntimeException failed) {
+            alife.dormant(squad.id());
+            return false;
         }
-        // Apply this on the first promotion too: an agent must have the same
-        // mission immediately, not only after the next A-Life tick.
-        ownLayer.order(id, plan.order(), plan.targetX(), plan.targetY());
-        return true;
     }
 
     /** True when a rendered A-Life representative still has its strategic destination. */
@@ -1295,6 +1352,8 @@ public final class PersonalKnoxAPI {
     public String alifeEvents() { return alife.lastEvents(); }
 
     public int alifeSquads() { return alife.squadCount(); }
+    public int alifePersistActors() { return alife.persistActors(database); }
+    public int alifeActorCount() { return alife.actorCount(); }
 
 
 

@@ -18,6 +18,16 @@ public final class AlifeMaterializationPlanTest {
         assert holding.order() == OwnNpcOrder.GUARD;
         assert holding.status().equals("holding");
         assert holding.targetX() == 30 && holding.targetY() == 40;
+        var members = AlifeMaterializationPlan.members(travelling, 2);
+        assert members.size() == 2 && members.get(0).id().equals("alife-route") && members.get(0).leader();
+        assert members.get(1).id().equals("alife-route#2") && !members.get(1).leader();
+        assert AlifeMaterializationPlan.directive(travelling, members.get(0), moving).order() == OwnNpcOrder.GUARD
+                && AlifeMaterializationPlan.directive(travelling, members.get(0), moving).leaderId().isEmpty()
+                : "Only the A-Life leader owns the strategic route";
+        assert AlifeMaterializationPlan.directive(travelling, members.get(1), moving).order() == OwnNpcOrder.FOLLOW
+                && AlifeMaterializationPlan.directive(travelling, members.get(1), moving).leaderId().equals("alife-route")
+                : "Visible A-Life members follow their leader through the shared controller";
+        assert AlifeMaterializationPlan.members(travelling, 0).isEmpty();
         System.out.println("A-Life materialization plan tests passed: strategic route retained.");
     }
 }

@@ -1,5 +1,6 @@
 PersonalKnoxDevScenarioActive = true
 -- Launcher-only harness. Never enabled in the normal mod profile.
+local settingsOk, Settings = pcall(require, "PersonalKnox/Settings")
 local function read()
     local r=getFileReader('PersonalKnox-dev-scenario.txt',false)
     if not r then return end
@@ -129,6 +130,7 @@ Events.OnGameStart.Add(function()
     setGameSpeed(1)
     local started=getTimestampMs();local ticks=0
     local visualStart,visualAt,visualDone=nil,0,false
+    local visualParty=nil
     local visualPhysics=nil
     local npcReader=getFileReader('PersonalKnox-dev-npc.txt',false)
     local testNpc=npcReader and npcReader:readLine()==config.nonce
@@ -172,6 +174,10 @@ Events.OnGameStart.Add(function()
     local knoxReady=false
     local generated=false
     local nextSetup=0
+    -- Read-only engine-damage observation.  It deliberately never calls
+    -- ownDamage(): the point is to prove that a normal B42 zombie tick can
+    -- change BodyDamage on a materialised companion.
+    local engineDamageProbe=nil
     local setup
     setup=function()
         if not inWorld() or config.state~='loading' then Events.OnTickEvenPaused.Remove(setup);return end
@@ -221,8 +227,12 @@ Events.OnGameStart.Add(function()
         local nowMs=getTimestampMs()
         local testsDone=player:getModData().PersonalKnoxTestsDone
         local visualApi=PersonalKnoxAPI and PersonalKnoxAPI.getInstance() or nil
+        -- The disposable scenario intentionally starts with only the configured
+        -- player party (normally 1–4 bodies).  Waiting for twenty strategic
+        -- agents silently skipped the visual, traversal and engine-damage
+        -- checks in the very runs meant to validate them.
         if not visualStart and nowMs-started>=8000 and testsDone and visualApi
-                and visualApi:ownActive()>=20 then
+                and visualApi:ownCount()>=1 then
             local api=visualApi
             local px,py,pz=player:getX(),player:getY(),player:getZ()
             local tx,ty=px+5,py
@@ -242,14 +252,29 @@ Events.OnGameStart.Add(function()
                 player:setY(ty)
                 player:setZ(pz)
             end)
-            local commandCount=nil
-            local okCmd=pcall(function()
-                commandCount=api:ownCommandAll("FOLLOW", tx, ty, pz)
-            end)
+            -- Test exactly the configured player party, not temporary dev
+            -- bodies nor materialised A-Life squads.  The old max-movement
+            -- probe could pass when just one unrelated NPC moved.
+            local partyLimit=settingsOk and Settings.companionCount() or 2
+            local partyIds={}
+            for i=0,api:ownCount()-1 do
+                local id=tostring(api:ownId(i))
+                if id:match('^debug#') and #partyIds<partyLimit then table.insert(partyIds,id) end
+            end
+            visualParty={members={},expected=#partyIds,passed=0}
+            local okCmd=true
+            for _,id in ipairs(partyIds) do
+                local okBody,body=pcall(function() return api:ownBodyObject(id) end)
+                if okBody and body then
+                    local before=math.sqrt((body:getX()-tx)^2+(body:getY()-ty)^2)
+                    visualParty.members[id]={x=body:getX(),y=body:getY(),distance=before}
+                    okCmd=pcall(function() api:ownCommand(id,"FOLLOW",tx,ty,pz) end) and okCmd
+                end
+            end
             print('[PersonalKnox][visual] target='..tostring(chosen and (chosen[1]..','..chosen[2]) or 'blocked')
                 ..' at='..string.format('%.1f,%.1f',tx,ty)
                 ..' player_moved='..tostring(movedPlayer)
-                ..' command_count='..tostring(commandCount))
+                ..' party_members='..tostring(visualParty.expected))
             pcall(function()
                 local zs=cell:getZombieList()
                 local removed=0
@@ -310,6 +335,25 @@ Events.OnGameStart.Add(function()
                 end
             end
             print('[PersonalKnox][visual] follow_moved='..string.format('%.2f',moved))
+            if visualParty then
+                local details={}
+                for id,before in pairs(visualParty.members) do
+                    local okBody,body=pcall(function() return api:ownBodyObject(id) end)
+                    if okBody and body then
+                        local after=math.sqrt((body:getX()-tx)^2+(body:getY()-ty)^2)
+                        local movedBy=math.sqrt((body:getX()-before.x)^2+(body:getY()-before.y)^2)
+                        local passed=after<before.distance-0.25 and movedBy>0.25
+                        if passed then visualParty.passed=visualParty.passed+1 end
+                        table.insert(details,id..':before='..string.format('%.2f',before.distance)
+                            ..',after='..string.format('%.2f',after)..',moved='..string.format('%.2f',movedBy)
+                            ..',passed='..tostring(passed))
+                    else
+                        table.insert(details,id..':body=missing')
+                    end
+                end
+                print('[PersonalKnox][visual] party_follow expected='..tostring(visualParty.expected)
+                    ..' passed='..tostring(visualParty.passed)..' '..table.concat(details,' | '))
+            end
             -- PK-FOLLOW-PHYSICS: the physics state machine started in the first
             -- window; HOLD stop is issued by it once moving has been observed.
             local combatId=api:ownId(0)
@@ -322,6 +366,22 @@ Events.OnGameStart.Add(function()
                     ..' before='..tostring(before)..' after='..tostring(after)
                     ..' attack='..tostring(attack)..' damaged='..tostring(after<before))
                 api:ownDebugZombieClear()
+                local body=api:ownBodyObject(combatId)
+                local target=api:ownDebugZombie(combatId)
+                local targeted=api:ownDebugZombieTarget(combatId)
+                if body then
+                    engineDamageProbe={
+                        id=combatId,
+                        before=body:getBodyDamage():getHealth(),
+                        started=nowMs,
+                        deadline=nowMs+6000,
+                        spawn=target,
+                        target=targeted
+                    }
+                    print('[PersonalKnox][visual] engine_damage_probe armed id='..combatId
+                        ..' health='..tostring(engineDamageProbe.before)
+                        ..' spawn='..tostring(target)..' target='..tostring(targeted))
+                end
             end)
             if not okCombat then
                 print('[PersonalKnox][visual] combat_error='..tostring(combatErr))
@@ -351,6 +411,20 @@ Events.OnGameStart.Add(function()
             if not okPanel then
                 print('[PersonalKnox][visual] panel_error='..tostring(panelErr))
             end
+        end
+        if engineDamageProbe and nowMs>=engineDamageProbe.deadline then
+            local probe=engineDamageProbe
+            engineDamageProbe=nil
+            pcall(function()
+                local api=PersonalKnoxAPI.getInstance()
+                local body=api:ownBodyObject(probe.id)
+                local after=body and body:getBodyDamage():getHealth() or -1
+                print('[PersonalKnox][visual] engine_damage_probe result id='..probe.id
+                    ..' before='..tostring(probe.before)..' after='..tostring(after)
+                    ..' damaged='..tostring(after>=0 and after<probe.before)
+                    ..' zombie='..tostring(api:ownDebugZombieHealth()))
+                api:ownDebugZombieClear()
+            end)
         end
         if testNpc then
             local ok,err=pcall(function()
@@ -422,6 +496,11 @@ Events.OnGameStart.Add(function()
             return
         end
         if getTimestampMs()-started<config.seconds*1000 then return end
+        if visualParty and visualParty.expected>0 and visualParty.passed<visualParty.expected then
+            Events.OnTickEvenPaused.Remove(poll)
+            result('FAIL','starting_party_follow_failed')
+            return
+        end
         Events.OnTickEvenPaused.Remove(poll)
         local ok,api=pcall(function() return PersonalKnoxAPI and PersonalKnoxAPI.getInstance() end)
         if not ok or not api or ticks<2 then result('FAIL','api_or_ticks_missing');return end
@@ -429,6 +508,11 @@ Events.OnGameStart.Add(function()
         Events.OnTickEvenPaused.Remove(cleanUI)
         if not cleared then result('FAIL','startup_ui_cleanup_failed');return end
         local saved=pcall(function()
+            if engineDamageProbe then
+                print('[PersonalKnox][visual] engine_damage_probe timeout=true')
+                api:ownDebugZombieClear()
+                engineDamageProbe=nil
+            end
             if testNpc then
                 local data=player:getModData()
                 data.PersonalKnoxOwnNpc=api:ownSnapshot()
@@ -440,6 +524,7 @@ Events.OnGameStart.Add(function()
         if not saved then result('FAIL','save_failed');return end
         if testNpc then
             print('[PersonalKnox][dev-scenario] run='..config.nonce..' '..PersonalKnoxAPI.getInstance():ownBodyInspect(npcId))
+            print('[PersonalKnox][dev-navigation] run='..config.nonce..' '..PersonalKnoxAPI.getInstance():ownDevNavigationInspectAll())
         end
         result('OK',restoreNpc and 'own_npc_restored_model_saved' or (testNpc and 'own_npc_registered_model_saved' or 'world_player_api_ticks_knox_saved'))
     end

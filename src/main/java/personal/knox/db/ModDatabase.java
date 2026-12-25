@@ -101,6 +101,14 @@ public final class ModDatabase {
             try (Statement statement = connection.createStatement()) {
                 statement.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('schema_version','2')");
             }
+            version = 2;
+        }
+        if (version < 3) {
+            backup(path.resolveSibling(path.getFileName() + ".v2.bak"));
+            runResource("schema.sql");
+            try (Statement statement = connection.createStatement()) {
+                statement.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('schema_version','3')");
+            }
         }
     }
 
@@ -193,6 +201,40 @@ public final class ModDatabase {
             while (rows.next()) result.add(rows.getString(1));
         } catch (Exception ignored) { }
         return result;
+    }
+
+    /** Stores an immutable strategic actor snapshot in this save's SQLite database. */
+    public synchronized void putAlifeActor(personal.knox.alife.AlifeActorRecord actor) {
+        if (actor == null) return;
+        try (PreparedStatement s = connection().prepareStatement(
+                "INSERT INTO alife_actors(id,faction_id,generation,revision,lifecycle,x,y,z) VALUES(?,?,?,?,?,?,?,?) "
+                        + "ON CONFLICT(id) DO UPDATE SET faction_id=excluded.faction_id,generation=excluded.generation,"
+                        + "revision=excluded.revision,lifecycle=excluded.lifecycle,x=excluded.x,y=excluded.y,z=excluded.z")) {
+            s.setString(1, actor.id());
+            s.setString(2, actor.factionId());
+            s.setInt(3, actor.generation());
+            s.setLong(4, actor.revision());
+            s.setString(5, actor.lifecycle().name());
+            s.setDouble(6, actor.x());
+            s.setDouble(7, actor.y());
+            s.setDouble(8, actor.z());
+            s.executeUpdate();
+        } catch (Exception ignored) { }
+    }
+
+    /** Invalid/unknown rows are skipped so one damaged record cannot lose the save. */
+    public synchronized java.util.List<personal.knox.alife.AlifeActorRecord> alifeActors() {
+        var result = new java.util.ArrayList<personal.knox.alife.AlifeActorRecord>();
+        try (Statement s = connection().createStatement();
+             ResultSet rows = s.executeQuery("SELECT id,faction_id,generation,revision,lifecycle,x,y,z FROM alife_actors ORDER BY id")) {
+            while (rows.next()) try {
+                result.add(new personal.knox.alife.AlifeActorRecord(rows.getString(1), rows.getString(2),
+                        rows.getInt(3), rows.getLong(4),
+                        personal.knox.alife.AlifeActorRecord.Lifecycle.valueOf(rows.getString(5)),
+                        rows.getDouble(6), rows.getDouble(7), rows.getDouble(8)));
+            } catch (RuntimeException ignored) { }
+        } catch (Exception ignored) { }
+        return java.util.List.copyOf(result);
     }
 
     public synchronized java.util.List<String[]> professionRows() {

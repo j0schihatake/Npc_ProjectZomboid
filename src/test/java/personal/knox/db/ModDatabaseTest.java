@@ -19,7 +19,7 @@ public final class ModDatabaseTest {
         assert "Иван|Иванов".equals(db.getData("identity", "npc#1", ""));
         assert "Иван|Иванов".equals(db.allData("identity").get("npc#1"));
         assert db.allSettings().contains("speech\ttrue");
-        assert "2".equals(db.schemaVersion());
+        assert "3".equals(db.schemaVersion());
         assert !db.names("ru", "male", "forename").isEmpty() : "RU male forename seed";
         assert !db.names("ru", "female", "forename").isEmpty() : "RU female forename seed";
         assert !db.names("ru", "male", "surname").isEmpty() : "RU surname seed";
@@ -28,6 +28,10 @@ public final class ModDatabaseTest {
         db.putFaction("own-faction-1", "Выжившие", 25, "guard");
         assert "Выжившие|25".equals(db.faction("own-faction-1", 0)) : "faction round-trip";
         assert db.factions().contains("own-faction-1|Выжившие|25") : "faction list";
+        var actor = new personal.knox.alife.AlifeActorRecord("squad:own-1", "own", 1, 2,
+                personal.knox.alife.AlifeActorRecord.Lifecycle.ACTIVE, 10, 20, 0);
+        db.putAlifeActor(actor);
+        assert db.alifeActors().equals(java.util.List.of(actor)) : "actor state round-trip";
         assert db.backupNow() : "backup";
         db.putData("identity", "npc#1", "Новое|Имя");
         assert db.restoreBackup() : "restore";

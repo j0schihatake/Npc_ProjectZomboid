@@ -5,6 +5,7 @@ import java.util.LinkedHashMap;
 /** Live bridge: Lua submits real squad snapshots, Java returns compact event counts. */
 public final class AlifeRuntime {
     private final AlifeWorld world = new AlifeWorld(1);
+    private final AlifeActorRegistry actors = new AlifeActorRegistry();
     private long lastTick;
     private String lastSummary = "";
     private String lastEvents = "";
@@ -20,6 +21,7 @@ public final class AlifeRuntime {
         var squad = new Squad(squadId, factionId, members, health, supplies, parsed, x, y, z, targetX, targetY);
         if (world.squad(squadId) == null) world.addSquad(squad);
         else world.updateSquad(squad);
+        actors.observe("squad:" + squadId, factionId, x, y, z);
     }
 
     public String tick(long nowMillis, double px, double py, double pz, int budget) {
@@ -97,4 +99,38 @@ public final class AlifeRuntime {
     public String lastSummary() { return lastSummary; }
     public String lastEvents() { return lastEvents; }
     public int squadCount() { return world.squadCount(); }
+    public int actorCount() { return actors.size(); }
+    public java.util.List<AlifeActorRecord> actorSnapshot() { return actors.snapshot(); }
+
+    public boolean materializing(String squadId) {
+        return transitionActor(squadId, AlifeActorRecord.Lifecycle.MATERIALIZING);
+    }
+
+    public boolean active(String squadId) {
+        return transitionActor(squadId, AlifeActorRecord.Lifecycle.ACTIVE);
+    }
+
+    public boolean dormant(String squadId) {
+        return transitionActor(squadId, AlifeActorRecord.Lifecycle.DORMANT);
+    }
+
+    private boolean transitionActor(String squadId, AlifeActorRecord.Lifecycle lifecycle) {
+        if (squadId == null || squadId.isBlank()) return false;
+        String id = "squad:" + squadId;
+        var actor = actors.get(id);
+        if (actor == null || actor.lifecycle() == AlifeActorRecord.Lifecycle.DEAD) return false;
+        if (actor.lifecycle() == lifecycle) return true;
+        return actors.transition(id, actor.revision(), lifecycle);
+    }
+
+    /** Flush only at the owning save boundary, never from the strategic tick. */
+    public int persistActors(personal.knox.db.ModDatabase database) {
+        if (database == null) return 0;
+        int persisted = 0;
+        for (var actor : actors.snapshot()) {
+            database.putAlifeActor(actor);
+            persisted++;
+        }
+        return persisted;
+    }
 }

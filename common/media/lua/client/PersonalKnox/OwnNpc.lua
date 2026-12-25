@@ -36,10 +36,8 @@ local function saveState()
         api:dbPutData("own", "base", data.PersonalKnoxBase or "")
     end)
     pcall(function() api:ownPersistIdentities() end)
+    pcall(function() api:alifePersistActors() end)
     pcall(function() api:dbBackupNow() end)
-    pcall(function()
-        if PersonalWorldGenAPI then PersonalWorldGenAPI.getInstance():worldDbBackupNow() end
-    end)
     data.PersonalKnoxBase=api:ownBaseSnapshot()
 end
 
@@ -78,6 +76,7 @@ local function tick()
     if ownActive > members then members = ownActive end
     local px, py, pz = player:getX(), player:getY(), player:getZ()
     api:ownSetSyncBudget(Settings.bodySyncBudgetMs())
+    api:ownSetBodyAdmissionInterval(Settings.bodyAdmissionIntervalMs())
     api:ownSetFollowSpacing(Settings.followDistance())
     api:ownSetAlertChatterFrequency(Settings.chatterFrequency())
     local runtime = api:ownRuntimeTick(player, members, Settings.activeBodyLimit(),

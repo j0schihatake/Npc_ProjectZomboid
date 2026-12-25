@@ -33,6 +33,8 @@
   "UI_PersonalKnox_ActiveBodyLimitHint": "Ограничивает отрисованные тела; стратегическое население сохраняется",
   "UI_PersonalKnox_BodySpawnBudget": "Бюджет создания тел NPC за синк",
   "UI_PersonalKnox_BodySpawnBudgetHint": "Меньше — создание тел распределяется по тикам без фризов загрузки",
+  "UI_PersonalKnox_BodyAdmissionInterval": "Пауза между созданием тел NPC (мс)",
+  "UI_PersonalKnox_BodyAdmissionIntervalHint": "Распределяет тяжёлое создание IsoPlayer по времени; 0 отключает паузу",
   "UI_PersonalKnox_ShowStartHintHint": "Показывает подсказку F7/ПКМ один раз при старте",
   "UI_optionscreen_binding_PersonalKnoxRecall": "Все ко мне: прекратить занятия и следовать",
   "UI_PersonalKnox_SettingsTitle": "PersonalKnox — наш отряд",

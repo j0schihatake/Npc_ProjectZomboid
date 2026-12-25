@@ -3,6 +3,8 @@ package personal.knox.npc.own;
 /** Pure, bounded target choice shared by runtime aggro and its tests. */
 public final class ZombieTargetPolicy {
     public enum Choice { KEEP, OWN_NPC, PLAYER, NONE }
+    /** A small world-space margin prevents a moving target tie from resetting B42's path every scan. */
+    static final double SWITCH_HYSTERESIS = 1.5;
     private ZombieTargetPolicy() { }
 
     public static Choice choose(boolean currentOwnNpc, boolean currentOther,
@@ -21,6 +23,18 @@ public final class ZombieTargetPolicy {
                                 double playerDistance, double ownNpcDistance,
                                 int playerTargeters, int ownNpcTargeters,
                                 double acquireRange, double retainRange, int targeterCap) {
+        return choose(currentOwnNpc, false, currentOther, playerDistance, ownNpcDistance,
+                playerTargeters, ownNpcTargeters, acquireRange, retainRange, targeterCap);
+    }
+
+    /**
+     * Same policy with an explicit player-target bit.  The old overload stays
+     * for callers that only know whether a target is one of our NPC bodies.
+     */
+    public static Choice choose(boolean currentOwnNpc, boolean currentPlayer, boolean currentOther,
+                                double playerDistance, double ownNpcDistance,
+                                int playerTargeters, int ownNpcTargeters,
+                                double acquireRange, double retainRange, int targeterCap) {
         if (!Double.isFinite(playerDistance) || !Double.isFinite(ownNpcDistance)
                 || !Double.isFinite(acquireRange) || !Double.isFinite(retainRange)
                 || playerDistance < 0 || ownNpcDistance < 0 || acquireRange < 0 || retainRange < acquireRange
@@ -35,7 +49,13 @@ public final class ZombieTargetPolicy {
         // player.  The retain range only protects a target when everybody
         // else is already crowded or out of acquisition range.
         if (currentOwnNpc && ownNpcDistance <= retainRange && ownNpcTargeters <= targeterCap
-                && (!playerAvailable || ownNpcDistance <= playerDistance)) return Choice.KEEP;
+                && (!playerAvailable || ownNpcDistance <= playerDistance + SWITCH_HYSTERESIS)) return Choice.KEEP;
+        // Player and companion targets are both living engine characters. A
+        // near-tie must keep its current B42 route; otherwise tiny movement
+        // jitter flips target every aggro slice and causes a zombie to ram a
+        // wall/window while PathFind continually restarts.
+        if (currentPlayer && playerDistance <= retainRange
+                && (!ownAvailable || playerDistance <= ownNpcDistance + SWITCH_HYSTERESIS)) return Choice.KEEP;
         if (ownAvailable && (!playerAvailable || ownNpcDistance <= playerDistance)) return Choice.OWN_NPC;
         if (playerAvailable) return Choice.PLAYER;
         if (currentOwnNpc && ownNpcDistance <= retainRange) return Choice.KEEP;

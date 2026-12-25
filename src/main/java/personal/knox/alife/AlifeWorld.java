@@ -16,6 +16,7 @@ public final class AlifeWorld {
 
     private final Random random;
     private final Map<String, Squad> squads = new LinkedHashMap<>();
+    private final AlifeTickScheduler squadScheduler = new AlifeTickScheduler();
     private final Map<String, Outpost> outposts = new LinkedHashMap<>();
     private final Map<String, FactionPresence.State> presence = new LinkedHashMap<>();
     private final Map<String, FactionEconomy> economies = new LinkedHashMap<>();
@@ -207,11 +208,10 @@ public final class AlifeWorld {
         now = time;
         relations.decay(now);
         var events = new ArrayList<AlifeEvent>();
-        int operations = 0;
-        for (var entry : new ArrayList<>(squads.entrySet())) {
-            if (operations >= budget) break;
-            operations++;
-            var squad = entry.getValue();
+        var scheduledSquads = squadScheduler.take(new ArrayList<>(squads.keySet()), budget);
+        for (String squadId : scheduledSquads) {
+            var squad = squads.get(squadId);
+            if (squad == null) continue;
             if (squad.distanceTo(px, py) <= NEAR_RADIUS) {
                 events.add(new AlifeEvent(AlifeEvent.Type.NEAR_SQUAD, squad.id(), squad.factionId(),
                         squad.x(), squad.y(), squad.z(), squad.task().name()));

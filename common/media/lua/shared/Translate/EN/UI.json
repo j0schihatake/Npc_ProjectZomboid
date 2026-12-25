@@ -24,6 +24,8 @@
   "UI_PersonalKnox_ActiveBodyLimitHint": "Caps rendered bodies; strategic population stays intact",
   "UI_PersonalKnox_BodySpawnBudget": "NPC body spawn budget per sync",
   "UI_PersonalKnox_BodySpawnBudgetHint": "Lower spreads body creation across ticks and prevents loading stutters",
+  "UI_PersonalKnox_BodyAdmissionInterval": "NPC body admission interval (ms)",
+  "UI_PersonalKnox_BodyAdmissionIntervalHint": "Spreads expensive IsoPlayer creation over time; 0 disables the delay",
   "UI_PersonalKnox_ShowStartHintHint": "Shows F7/right-click hint once at game start",
   "UI_optionscreen_binding_PersonalKnoxRecall": "Recall companions: stop tasks and follow",
   "UI_PersonalKnox_SettingsTitle": "PersonalKnox — our squad",

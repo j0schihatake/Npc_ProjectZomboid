@@ -2,7 +2,7 @@
 local Settings = {}
 local page
 
-local DB_KEYS = {"speech","diagnostics","autoMedic","autoDrink","autoEat","infiniteDurability","autoUnstick","careSearchBags","npcSearchContainers","npcBandageStock","npcStock","npcFinds","npcVoices","performanceMode","worldgenWrites","identityRussianFirst","zombieAttackOwnNpc","npcItemAsks","openSquad","showStartHint","matchPlayerClothes","inGameTests","activeBodyLimit","bodySpawnBudget","bodyMoveBudget","bodySyncBudgetMs","chatterFrequency","worldgenBudget","worldgenProtection","zombiePathMode","ammoMode","reloadMode","ammoWeight","squadWindowKey","baseWindowKey","factionCount","factionMembers","factionSupplies","outpostGarrison","outpostSupplies","factionDistance","factionRanged","factionMelee","companionCount","followDistance","raidMax","raidFrequency","raidIntervalMinutes","npcNeedRate","helpFrequency"}
+local DB_KEYS = {"speech","diagnostics","autoMedic","autoDrink","autoEat","infiniteDurability","autoUnstick","careSearchBags","npcSearchContainers","npcBandageStock","npcStock","npcFinds","npcVoices","performanceMode","worldgenWrites","identityRussianFirst","zombieAttackOwnNpc","npcItemAsks","openSquad","showStartHint","matchPlayerClothes","inGameTests","activeBodyLimit","bodySpawnBudget","bodyMoveBudget","bodySyncBudgetMs","bodyAdmissionIntervalMs","chatterFrequency","worldgenBudget","worldgenProtection","zombiePathMode","ammoMode","reloadMode","ammoWeight","squadWindowKey","baseWindowKey","factionCount","factionMembers","factionSupplies","outpostGarrison","outpostSupplies","factionDistance","factionRanged","factionMelee","companionCount","followDistance","raidMax","raidFrequency","raidIntervalMinutes","npcNeedRate","helpFrequency"}
 
 local function dbApi()
     return PersonalKnoxAPI and PersonalKnoxAPI.getInstance() or nil
@@ -109,6 +109,10 @@ if ok and PZAPI and PZAPI.ModOptions then
     if page and not page:getOption("bodySyncBudgetMs") then
         page:addSlider("bodySyncBudgetMs", getText("UI_PersonalKnox_BodySyncBudget"), 2, 50, 2, 8,
             getText("UI_PersonalKnox_BodySyncBudgetHint"))
+    end
+    if page and not page:getOption("bodyAdmissionIntervalMs") then
+        page:addSlider("bodyAdmissionIntervalMs", getText("UI_PersonalKnox_BodyAdmissionInterval"), 0, 2000, 100, 500,
+            getText("UI_PersonalKnox_BodyAdmissionIntervalHint"))
     end
     ensure("matchPlayerClothes", "UI_PersonalKnox_MatchPlayerClothes", false, "UI_PersonalKnox_MatchPlayerClothesHint")
     ensure("inGameTests", "UI_PersonalKnox_InGameTests", false, "UI_PersonalKnox_InGameTestsHint")
@@ -331,6 +335,12 @@ function Settings.bodySyncBudgetMs()
     local option = page and page:getOption("bodySyncBudgetMs")
     local value = option and option:getValue() or 8
     return type(value) == "number" and math.max(2, math.min(50, value)) or 8
+end
+
+function Settings.bodyAdmissionIntervalMs()
+    local option = page and page:getOption("bodyAdmissionIntervalMs")
+    local value = option and option:getValue() or 500
+    return type(value) == "number" and math.max(0, math.min(2000, value)) or 500
 end
 
 function Settings.bodyMoveBudget()

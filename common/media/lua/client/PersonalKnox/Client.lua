@@ -466,18 +466,14 @@ end
 local function applyWorldGenSettings()
     if not PersonalWorldGenAPI then return end
     local api = PersonalWorldGenAPI.getInstance()
-    api:setWritesEnabled(Settings.worldgenWrites())
-    api:setWriteBudget(Settings.worldgenBudget())
-    api:setProtectedPadding(Settings.worldgenProtection())
-    api:worldDbSetSetting("writesEnabled", tostring(Settings.worldgenWrites()))
-    api:worldDbSetSetting("writeBudget", tostring(Settings.worldgenBudget()))
-    api:worldDbSetSetting("protectedPadding", tostring(Settings.worldgenProtection()))
-    pcall(function() api:worldDbLoadRegions() end)
-    pcall(function() api:worldDbLoadSettings() end)
+    -- World generation is deliberately paused while the NPC/A-Life movement
+    -- stack is stabilised.  Keep an accidentally persisted Mod Options value
+    -- from writing into any world, including a disposable test scenario.
+    api:setWritesEnabled(false)
     if PersonalKnoxAPI then
         PersonalKnoxAPI.getInstance():ownSetIdentityRussianFirst(Settings.identityRussianFirst())
     end
-    print("[PersonalKnox][worldgen] " .. tostring(api:worldgenSettings()))
+    print("[PersonalKnox][worldgen] paused writes=off")
 end
 Events.OnGameStart.Add(applyWorldGenSettings)
 Events.OnGameStart.Add(applyWeaponSetting)

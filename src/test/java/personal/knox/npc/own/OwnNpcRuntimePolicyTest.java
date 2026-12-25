@@ -13,6 +13,9 @@ public final class OwnNpcRuntimePolicyTest {
         var proxy = new OwnNpcAgent("player-squad#1", "own", 0, 0, 0, 0, 0, 0, state);
         assert OwnNpcRuntimePolicy.hasStartingCompanions(List.of(start));
         assert !OwnNpcRuntimePolicy.hasStartingCompanions(List.of(proxy));
+        assert OwnNpcRuntimePolicy.isStartingCompanion(start);
+        assert !OwnNpcRuntimePolicy.isStartingCompanion(proxy);
+        assert !OwnNpcRuntimePolicy.isStartingCompanion(null);
         try { OwnNpcRuntimePolicy.hasStartingCompanions(null); throw new AssertionError("Null accepted"); }
         catch (IllegalArgumentException expected) { }
         System.out.println("Own-NPC runtime policy tests passed: start companions prevent duplicate proxy bodies.");
